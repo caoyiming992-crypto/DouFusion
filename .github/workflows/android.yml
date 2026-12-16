@@ -1,0 +1,44 @@
+name: Android
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: Flutter 3.50.1
+        run: |
+          git clone --depth 1 -b 3.50.1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Flutter tests and AAR
+        working-directory: library_ui
+        run: |
+          flutter config --no-analytics --jdk-dir "$JAVA_HOME"
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+          flutter build aar --no-debug --no-profile --target-platform android-arm64,android-x64 --no-pub
+      - name: Android tests, lint and ARM64 build
+        run: ./gradlew --no-daemon --max-workers=2 -Parm64Only=true :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DouFusion-arm64-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7

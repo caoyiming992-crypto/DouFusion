@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <queries>
+        <package android:name="com.ss.android.ugc.aweme" />
+    </queries>
+
+    <application
+        android:name=".DYDownloaderApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.DYDownloader"
+        tools:targetApi="31">
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposedminversion" android:value="82" />
+        <meta-data android:name="xposeddescription" android:value="抖音用户主动保存与统一下载管理" />
+        <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
+        <service android:name=".fusion.DownloadJob"
+            android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+        <service android:name=".fusion.DownloadService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service android:name=".fusion.BridgeConnection" android:exported="true" />
+        <provider android:name=".fusion.DownloadBridge"
+            android:authorities="${applicationId}.bridge" android:exported="false">
+            <grant-uri-permission android:path="/submit" />
+        </provider>
+        <receiver android:name=".fusion.BridgeWake" android:exported="true" />
+        <activity android:name=".fusion.FusionActivity" android:exported="false" />
+        <activity android:name=".MainActivity" android:exported="false"
+            android:excludeFromRecents="true" />
+        <meta-data android:name="flutterEmbedding" android:value="2" />
+        <activity
+            android:name=".library.MediaLibraryActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ResourceActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
+        <activity
+            android:name=".CookiesActivity"
+            android:exported="false"
+            android:label="@string/cookies"
+            android:parentActivityName=".SettingsActivity" />
+        <activity
+            android:name=".CookieWebViewActivity"
+            android:exported="false"
+            android:label="@string/cookies"
+            android:parentActivityName=".SettingsActivity" />
+        <activity
+            android:name=".PreviewActivity"
+            android:exported="false"
+            android:parentActivityName=".ResourceActivity" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+
+</manifest>

@@ -1,0 +1,13 @@
+<resources>
+  <string name="fusion_authors">創作者</string>
+  <string name="fusion_totals">%1$d 項下載 · %2$d 位創作者 · %3$s</string>
+  <string name="fusion_downloads">下載管理</string>
+  <string name="fusion_status">下載狀態</string>
+  <string name="fusion_running">排隊或下載中</string>
+  <string name="fusion_done">已完成</string>
+  <string name="fusion_failed">失敗</string>
+  <string name="fusion_media">媒體類型</string>
+  <string name="fusion_video">影片</string>
+  <string name="fusion_image">圖片</string>
+  <string name="fusion_live">動態相片</string>
+</resources>

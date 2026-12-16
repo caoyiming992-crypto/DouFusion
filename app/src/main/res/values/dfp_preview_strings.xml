@@ -1,0 +1,23 @@
+<resources>
+    <string name="preview_image_unavailable">This image could not be opened. If it was saved from Douyin, reopen the original post and save it again.</string>
+    <string name="dfp_sort_published">Latest published</string>
+    <string name="dfp_sort_size">Largest files first</string>
+    <string name="dfp_sort_creator">Creator name</string>
+    <string name="dfp_filter_comments">Comment media</string>
+    <string name="dfp_filter_downloaded_time">Download date</string>
+    <string name="dfp_filter_published_time">Publish date</string>
+    <string name="dfp_filter_size">File size</string>
+    <string name="dfp_last_week">Last 7 days</string>
+    <string name="dfp_last_month">Last 30 days</string>
+    <string name="dfp_at_least_10mb">At least 10 MiB</string>
+    <string name="dfp_at_least_100mb">At least 100 MiB</string>
+    <string name="dfp_preview_loading">Loading image…</string>
+    <string name="dfp_preview_missing">The saved image is missing. Reopen the original post and save it again.</string>
+    <string name="dfp_preview_permission">DouFusion cannot access this image file.</string>
+    <string name="dfp_preview_format">The system cannot preview this image format.</string>
+    <string name="dfp_preview_decode">The image is damaged or incomplete. Save the original again.</string>
+    <string name="dfp_failure_details">Download failure details</string>
+    <string name="dfp_failure_open">Download failed · Tap for details</string>
+    <string name="dfp_copy_error">Copy details</string>
+    <string name="dfp_retry_download">Retry</string>
+</resources>

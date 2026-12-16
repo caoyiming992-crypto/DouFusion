@@ -1,0 +1,23 @@
+<resources>
+    <string name="preview_image_unavailable">图片无法打开。从抖音保存的图片可回到原作品重新保存。</string>
+    <string name="dfp_sort_published">按发布时间排序</string>
+    <string name="dfp_sort_size">按文件大小排序</string>
+    <string name="dfp_sort_creator">按博主昵称排序</string>
+    <string name="dfp_filter_comments">评论媒体</string>
+    <string name="dfp_filter_downloaded_time">下载时间</string>
+    <string name="dfp_filter_published_time">发布时间</string>
+    <string name="dfp_filter_size">文件大小</string>
+    <string name="dfp_last_week">最近 7 天</string>
+    <string name="dfp_last_month">最近 30 天</string>
+    <string name="dfp_at_least_10mb">至少 10 MiB</string>
+    <string name="dfp_at_least_100mb">至少 100 MiB</string>
+    <string name="dfp_preview_loading">正在加载图片…</string>
+    <string name="dfp_preview_missing">本地文件已缺失。可回到原作品重新保存。</string>
+    <string name="dfp_preview_permission">当前没有读取这张本地图片的权限。</string>
+    <string name="dfp_preview_format">系统暂不支持预览此图片格式。</string>
+    <string name="dfp_preview_decode">图片损坏或不完整。可重新保存原作品。</string>
+    <string name="dfp_failure_details">下载失败详情</string>
+    <string name="dfp_failure_open">下载失败 · 点按查看原因</string>
+    <string name="dfp_copy_error">复制错误信息</string>
+    <string name="dfp_retry_download">重试下载</string>
+</resources>

@@ -1,0 +1,123 @@
+<resources>
+    <string name="app_name" translatable="false">DouFusion Personal Edition</string>
+    <string name="action_filter">Filter</string>
+    <string name="action_search">Search</string>
+    <string name="action_sort">Sort</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_more">More actions</string>
+    <string name="action_open_with">Open with</string>
+    <string name="action_share">Share</string>
+    <string name="action_view_author">Author profile</string>
+    <string name="author_homepage_label">%1$s Profile</string>
+    <string name="download">Download</string>
+    <string name="download_with_count">Download (%1$d)</string>
+    <string name="home_empty_title">No downloads yet</string>
+    <string name="home_empty_subtitle">Tap + to paste a Douyin or TikTok link</string>
+    <string name="home_empty_filter_title">No matching works</string>
+    <string name="resource_empty_filter">No matching items</string>
+    <string name="preview_live_badge">LIVE</string>
+    <string name="download_status_failed_short">Failed</string>
+    <string name="download_status_queued_short">Queued</string>
+    <string name="download_failed_reason">Download failed: %1$s</string>
+    <string name="download_error_unknown">Unknown error</string>
+    <string name="hint_enter_url">Enter share link or text</string>
+    <string name="clear">Clear</string>
+    <string name="paste">Paste</string>
+    <string name="load">Load</string>
+    <string name="select_all">Select All</string>
+    <string name="unselect_all">Unselect All</string>
+    <string name="resources">Resources</string>
+    <string name="settings">Settings</string>
+    <string name="language">Language</string>
+    <string name="download_subdirectories">Save in subfolders</string>
+    <string name="download_subdirectories_summary_on">Download/DYDownloader/work folders</string>
+    <string name="download_subdirectories_summary_off" translatable="false">Download/DYDownloader</string>
+    <string name="clipboard_auto_open">Auto-open clipboard links</string>
+    <string name="clipboard_auto_open_summary_on">Jump to preview when a supported link is copied</string>
+    <string name="clipboard_auto_open_summary_off">Show a bottom prompt before opening copied links</string>
+    <string name="file_naming">File naming</string>
+    <string name="file_naming_hint">Placeholders: {author} author, {desc} description, {date} date, {id} work ID</string>
+    <string name="file_naming_template_hint">Template</string>
+    <string name="clear_cache">Clear Cache</string>
+    <string name="cookies" translatable="false">Cookies</string>
+    <string name="cookies_platform_douyin">Douyin</string>
+    <string name="cookies_platform_tiktok" translatable="false">TikTok</string>
+    <string name="retry">Retry</string>
+    <string name="dialog_batch_delete_title">Batch Delete</string>
+    <string name="dialog_cancel">Cancel</string>
+    <string name="dialog_ok">OK</string>
+    <string name="dialog_delete_single_message">Delete this item?</string>
+    <string name="dialog_delete_local_files">Also delete local files and in-app copies</string>
+    <string name="invalid_supported_link">Unsupported link</string>
+    <string name="clipboard_link_detected">Clipboard link</string>
+    <string name="press_back_again_to_exit">Press back again to exit</string>
+    <string name="clear_cache_confirm">Clear all cache?</string>
+    <string name="home_selected_count">Selected: %1$d</string>
+    <string name="resource_load_failed">Load failed: %1$s</string>
+    <string name="resource_load_failed_title">Could not load this link</string>
+    <string name="resource_set_cookies_hint">This %1$s link could not be loaded. Set up Cookies and try again. The link or network may also be unavailable.</string>
+    <string name="resource_update_cookies_hint">This %1$s link could not be loaded. Update Cookies and try again. The link or network may also be unavailable.</string>
+    <string name="resource_load_filtered_hint">This %1$s post is restricted (%2$s) and cannot be loaded (e.g. story, private, or friends-only post).</string>
+    <string name="resource_login_required_hint">Loading an author profile requires logging into %1$s Cookies first. Please sign in under Cookies and try again.</string>
+    <string name="resource_open_cookies">Open Cookies</string>
+    <string name="resource_no_works_found">No works found</string>
+    <string name="resource_partial_load_warning">Some creator posts failed to load; the list may be incomplete</string>
+    <string name="resource_filter_all">All</string>
+    <string name="resource_filter_images">Images</string>
+    <string name="resource_filter_videos">Videos</string>
+    <string name="resource_collected_resources">Collected Resources</string>
+    <string name="resource_work_detail">Work Detail</string>
+    <string name="resource_download_to_view">Please download to view contents</string>
+    <string name="resource_check_container_desc">Toggle resource selection</string>
+    <string name="resource_check_selected_state">Selected</string>
+    <string name="resource_check_unselected_state">Not selected</string>
+    <string name="resource_check_downloaded_state">Downloaded, not selected</string>
+    <string name="resource_check_disabled_state">Unavailable</string>
+    <string name="contents_nonexistent">Contents nonexistent</string>
+    <string name="resource_photo_label">%1$s - Photo %2$d</string>
+    <string name="resource_video_cover_label">%1$s - Cover</string>
+    <string name="download_child_photo">Photo %1$02d</string>
+    <string name="download_child_cover">Cover</string>
+    <string name="download_child_video">Video</string>
+    <string name="cache_size_initial" translatable="false">0 MB</string>
+    <string name="cache_size_bytes" translatable="false">%1$d B</string>
+    <string name="cache_size_kb" translatable="false">%1$.2f KB</string>
+    <string name="cache_size_mb" translatable="false">%1$.2f MB</string>
+    <string name="search_text_hint">Search text</string>
+    <string name="sort_newest">Time (Newest)</string>
+    <string name="sort_oldest">Time (Oldest)</string>
+    <string name="sort_name_asc">Name (A-Z)</string>
+    <string name="sort_name_desc">Name (Z-A)</string>
+    <string name="filter_all">All</string>
+    <string name="filter_album">Album</string>
+    <string name="filter_collection">Collection</string>
+    <string name="play_pause">Play or pause</string>
+    <string name="rewind">Rewind 5 seconds</string>
+    <string name="forward">Forward 5 seconds</string>
+    <string name="time_zero" translatable="false">00:00</string>
+    <string name="resource_action_no_local_files">No local files available</string>
+    <string name="resource_action_open_single_only">Open with is only available for a single local file</string>
+    <string name="resource_action_no_app_found">No compatible app found</string>
+    <string name="resource_already_in_downloads">Already in downloads</string>
+    <string name="resource_download_again_title">Download again?</string>
+    <string name="resource_download_again_confirm">Download again</string>
+    <string name="settings_status_set">Set</string>
+    <string name="settings_status_request_only">Set (Not logged in)</string>
+    <string name="settings_status_unset">Unset</string>
+    <string name="clipboard_prompt_dismiss">Dismiss</string>
+    <string name="generic_media_name">Media</string>
+    <string name="generic_work_title">Work</string>
+
+    <plurals name="dialog_batch_delete_message">
+        <item quantity="one">Delete %1$d item?</item>
+        <item quantity="other">Delete %1$d items?</item>
+    </plurals>
+    <plurals name="resource_download_again_message">
+        <item quantity="one">%1$d selected item has already been downloaded. Download the selection again?</item>
+        <item quantity="other">%1$d selected items have already been downloaded. Download the selection again?</item>
+    </plurals>
+    <string name="download_storage_permission_required">Allow storage access to save files in Downloads.</string>
+    <string name="library_preview_loading">Loading video…</string>
+    <string name="library_preview_missing">The local video file is missing or unreadable</string>
+    <string name="library_preview_decode_error">This video could not be decoded or uses an unsupported format</string>
+</resources>

@@ -1,0 +1,19 @@
+name: library_ui
+description: DouFusion independent media library
+publish_to: none
+version: 1.1.4+11
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter:
+    sdk: flutter
+  prism_ui:
+    path: vendor/prism_ui
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  module:
+    androidX: true
+    androidPackage: org.doufusion.media.library_ui
+    iosBundleIdentifier: org.doufusion.media.libraryUI

@@ -1,0 +1,30 @@
+# DouFusion 1.1.12 构建与兼容
+
+使用 Flutter stable 3.50.1 和 JDK 21。Android SDK 平台 36、Build Tools 36 与 NDK 28.2.13676358 用于此构建。Flutter 模块通过预编译的 AAR 嵌入 Android 宿主。
+
+在项目根目录先执行下列命令。AAR 本地仓库由 Flutter 生成，Android Gradle 工程从其中读取模块。
+
+```powershell
+Set-Location library_ui
+flutter pub get
+flutter build aar --no-debug --no-profile --target-platform android-arm64,android-x64
+Set-Location ..
+.\gradlew.bat :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
+.\gradlew.bat -Parm64Only=true :app:assembleRelease
+```
+
+包名为 `org.doufusion.personal`，版本名 1.1.12，versionCode 19。覆盖安装使用旧版相同的签名证书，签名凭据由持有者单独提供。ARM64 交付使用 `-Parm64Only=true`，通用包可用于 x86_64 模拟器验收。
+
+Room 从 12 迁到 13，增加可为空的 `resources.authorPublicId` 并重建 `library_works` 只读视图。保留下载记录、文件 URI、收藏关系、博主内部关联键及应用设置。旧 APK 的数据库层只支持自己的 schema 版本，已迁移的数据库不能直接用旧 APK 打开。升级时直接覆盖安装。
+
+1.1.12 沿用 Room 13。应用仍从桌面图标打开，主任务默认不在最近任务中显示。原生接收器按需接单，持久队列负责恢复已受理任务。后台空闲时没有周期性下载任务，已接受的下载继续遵守系统前台服务和通知规则。
+
+设置的最近下载耗时对本次进程内完成的抖音保存显示「点击到入库」和「点击保存到完成」。前者截止于相册发布与事务完成，后者还包括原件保留处理和完成通知调用。独立解析、手动重试和跨进程恢复缺少原始点击时刻时只显示已知阶段。并发任务的分项耗时会重叠。进度通知排入单线程队列，首尾通知等待只计提交首条与等候末条返回的耗时，通知线程空闲 5 秒后退出。
+
+选择最高画质时，独立链接解析也比较直接播放地址提供的明确尺寸。在已有码率档位之外，长边更大且短边不缩小的无水印候选可优先使用。实际下载取决于授权来源、可播放性和源端提供的档位。原图和实况两项原件均不做放大或重编码。
+
+应用内原件沿用 1.1.10 的 noBackupFilesDir/library-originals 目录，不迁移原有媒体。只删记录保留所有文件，可从「设置 → 下载与抖音接入设置 → 查看已保留原件」访问。连同文件删除需要确认，并检查其他记录的引用。重下时同位置且字节完全一致的副本会重新关联，内容不同的旧副本留在原件列表。应用内副本不受相册密码保护，卸载、清除应用数据或明确清理副本会删除副本。
+
+FlClash 固定提交为 `3a209900f81149df978c3daa5052bc05b38975d1`，Prism UI 固定提交为 `cae9a43572bddb9b20b9350ef7fde3f434a758c7`。许可证和署名见 `LICENSE`、`licenses/` 与 `library_ui/vendor/prism_ui/NOTICE`。
+
+

@@ -1,0 +1,1519 @@
+package com.hhst.dydownloader.douyin;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hhst.dydownloader.model.Platform;
+import com.hhst.dydownloader.util.HostAllowList;
+import com.hhst.dydownloader.util.ShareUrls;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+public final class DouyinDownloader {
+  public static final class FilterException extends IOException {
+    private final String filterReason;
+
+    public FilterException(String filterReason, String message) {
+      super(message);
+      this.filterReason = filterReason == null ? "" : filterReason;
+    }
+
+    public String getFilterReason() {
+      return filterReason;
+    }
+  }
+
+  public static final class AuthRequiredException extends IOException {
+    public AuthRequiredException(String message) {
+      super(message);
+    }
+  }
+
+  private static final Pattern AWEME_ID_PATTERN = Pattern.compile("(?<!\\d)(\\d{19})(?!\\d)");
+  private static final Pattern SEC_USER_ID_URL_PATTERN = Pattern.compile("/user/([^/?#]+)");
+  private static final Pattern SEC_USER_ID_QUERY_PATTERN =
+      Pattern.compile("(?:^|[?&])(?:sec_user_id|secUid)=([^&\\s]+)");
+  private static final Pattern SEC_USER_ID_JSON_PATTERN =
+      Pattern.compile("\"(?:sec_user_id|secUid)\"\\s*:\\s*\"([^\"]+)\"");
+  private static final Pattern MIX_ID_URL_PATTERN = Pattern.compile("/collection/(\\d{5,25})");
+  private static final Pattern MIX_ID_QUERY_PATTERN =
+      Pattern.compile("(?:^|[?&])(?:mix_id|mixId|collectionId)=(\\d{5,25})(?:&|$)");
+  private static final Pattern MIX_ID_JSON_PATTERN =
+      Pattern.compile("\"(?:mix_id|mixId|collectionId)\"\\s*:\\s*\"?(\\d{5,25})\"?");
+  private static final int DEFAULT_MAX_PAGES = 500;
+  private static final int MAX_ACCOUNT_PAGE_ATTEMPTS = 3;
+  private static final int MAX_CONSECUTIVE_EMPTY_PAGES = 5;
+  private static final long[] PAGE_RETRY_DELAYS_MS = {500L, 1200L};
+  private static final int ACCOUNT_PAGE_SIZE = 18;
+  private static final int MIX_PAGE_SIZE = 12;
+  private static final List<String> TRUSTED_HOSTS = List.of("douyin.com", "iesdouyin.com");
+  // 必须与 a_bogus 签名使用的 UA 一致（第三条摘要链与其绑定）
+  private static final String DEFAULT_USER_AGENT =
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+          + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
+  private static final String DEFAULT_REFERER = "https://www.douyin.com/?recommend=1";
+  private static final String[] SIGNED_PATHS = {
+    "/aweme/v1/web/aweme/detail/",
+    "/aweme/v1/web/aweme/post/",
+    "/aweme/v1/web/aweme/favorite/",
+    "/aweme/v1/web/aweme/listcollection/",
+    "/aweme/v1/web/mix/aweme/",
+    "/aweme/v1/web/tab/feed/",
+    "/aweme/v1/web/mix/list/",
+    "/aweme/v1/web/music/aweme/",
+    "/aweme/v1/web/music/list/",
+    "/aweme/v1/web/mix/detail/",
+    "/aweme/v1/web/mix/listcollection/",
+    "/aweme/v1/web/music/detail/",
+    "/aweme/v1/web/collects/list/",
+    "/aweme/v1/web/collects/video/list/",
+  };
+  // Only immutable public headers are shared. Bind the URL, cancellation tag and cookie per call.
+  private static final Request PAGE = new Request.Builder().url(DEFAULT_REFERER)
+      .header("User-Agent", DEFAULT_USER_AGENT)
+      .header("Referer", DEFAULT_REFERER)
+      .header("Accept", "*/*")
+      .header("x-tt-argus", "1").build();
+  private static final OkHttpClient SHARED_CLIENT = defaultClient();
+  private final OkHttpClient httpClient;
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private ABogusGenerator aBogusGenerator;
+  private final String defaultCookie;
+  private final int preferredQuality;
+  private final Object callTag = new Object();
+  private volatile boolean cancelled;
+  private volatile boolean incompletePagination;
+
+  public DouyinDownloader(String cookie) {
+    this(SHARED_CLIENT, cookie, savedQuality());
+  }
+
+  public DouyinDownloader(OkHttpClient httpClient, String cookie) {
+    this(httpClient, cookie, 0);
+  }
+
+  public DouyinDownloader(OkHttpClient httpClient, String cookie, int quality) {
+    this.preferredQuality = quality;
+    this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
+    this.defaultCookie = normalizeCookie(cookie);
+  }
+
+  /** Prepare local state without making requests when the user opens the link dialog. */
+  public static void prepareLinkParser() {
+    MAPPER.readerFor(JsonNode.class);
+    DouyinMobileClient.restoreDevice();
+  }
+
+  private static int savedQuality() {
+    var app = com.hhst.dydownloader.DYDownloaderApp.getInstance();
+    return app == null ? 0 : com.hhst.dydownloader.fusion.BridgeSettings.prefs(app).getInt("quality", 0);
+  }
+
+  public void cancel() {
+    cancelled = true;
+    for (okhttp3.Call call : httpClient.dispatcher().queuedCalls()) {
+      if (callTag.equals(call.request().tag(Object.class))) {
+        call.cancel();
+      }
+    }
+    for (okhttp3.Call call : httpClient.dispatcher().runningCalls()) {
+      if (callTag.equals(call.request().tag(Object.class))) {
+        call.cancel();
+      }
+    }
+  }
+
+  public boolean hasIncompletePagination() {
+    return incompletePagination;
+  }
+
+  public String resolveShareUrl(String shareLink) {
+    if (shareLink == null || shareLink.isBlank()) {
+      return "";
+    }
+    return resolveShareLink(shareLink, defaultCookie).resolvedUrl();
+  }
+
+  public static boolean isTrustedShareUrl(String url) {
+    return HostAllowList.matches(url, TRUSTED_HOSTS);
+  }
+
+  public static boolean shouldAttachCookie(String url) {
+    return HostAllowList.matches(url, TRUSTED_HOSTS);
+  }
+
+  public static boolean isAccountLink(String text) {
+    if (text == null) return false;
+    return text.contains("/user/") || text.contains("sec_user_id");
+  }
+
+  private static OkHttpClient defaultClient() {
+    return new OkHttpClient.Builder()
+        .connectionPool(new okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .followRedirects(true)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build();
+  }
+
+  private static Map<String, String> buildAccountListParams(String secUserId, long cursor) {
+    Map<String, String> extraParams = new LinkedHashMap<>();
+    extraParams.put("sec_user_id", secUserId);
+    extraParams.put("max_cursor", String.valueOf(cursor));
+    extraParams.put("locate_query", "false");
+    extraParams.put("show_live_replay_strategy", "1");
+    extraParams.put("need_time_list", cursor == 0L ? "1" : "0");
+    extraParams.put("time_list_query", "0");
+    extraParams.put("whale_cut_token", "");
+    extraParams.put("cut_version", "1");
+    extraParams.put("count", String.valueOf(ACCOUNT_PAGE_SIZE));
+    extraParams.put("publish_video_strategy_type", "2");
+    extraParams.put("from_user_page", "1");
+    return extraParams;
+  }
+
+  public AwemeProfile collectWorkInfo(String shareLink) throws IOException {
+    return collectWorkInfo(shareLink, this.defaultCookie);
+  }
+
+  public AwemeProfile collectWorkInfo(String shareLink, String cookie)
+      throws IOException {
+    var shareUrl = ShareUrls.firstUrl(shareLink).map(okhttp3.HttpUrl::parse).orElse(null);
+    java.util.concurrent.Future<?> registration = null;
+    if (shareUrl != null && "v.douyin.com".equals(shareUrl.host()) && !hasUifid(cookie)) {
+      registration = DouyinMobileClient.prepareDevice(httpClient, MAPPER);
+    }
+    try {
+      SingleAwemeContext context = resolveSingleAwemeContext(shareLink, cookie);
+      return collectAwemeProfileFromNode(context.aweme(), context.awemeId());
+    } finally {
+      if (registration != null) registration.cancel(false);
+    }
+  }
+
+  public List<AwemeProfile> collectAccountWorksInfo(String accountShareLink)
+      throws IOException {
+    return collectAccountWorksInfo(accountShareLink, this.defaultCookie);
+  }
+
+  public List<AwemeProfile> collectAccountWorksInfo(String accountShareLink, String cookie)
+      throws IOException {
+    return collectAccountWorksInfo(accountShareLink, cookie, null);
+  }
+
+  public List<AwemeProfile> collectAccountWorksInfo(
+      String accountShareLink,
+      String cookie,
+      java.util.function.Consumer<List<AwemeProfile>> onPageLoaded)
+      throws IOException {
+    ResolvedShareLink resolved = resolveShareLink(accountShareLink, cookie);
+    String secUserId =
+        resolveSecUserId(accountShareLink, resolved.resolvedUrl(), resolved.normalizedCookie());
+    return collectAwemeProfileList(
+        fetchAccountAwemeList(
+            secUserId,
+            resolved.normalizedCookie(),
+            pageNodes -> {
+              if (onPageLoaded == null || pageNodes == null || pageNodes.isEmpty()) {
+                return;
+              }
+              try {
+                List<AwemeProfile> pageProfiles = collectAwemeProfileList(pageNodes);
+                if (!pageProfiles.isEmpty()) {
+                  onPageLoaded.accept(pageProfiles);
+                }
+              } catch (IOException ignored) {
+              }
+            }));
+  }
+
+  public List<AwemeProfile> collectMixWorksInfo(String mixShareLink)
+      throws IOException {
+    return collectMixWorksInfo(mixShareLink, this.defaultCookie);
+  }
+
+  public List<AwemeProfile> collectMixWorksInfo(String mixShareLink, String cookie)
+      throws IOException {
+    ResolvedShareLink resolved = resolveShareLink(mixShareLink, cookie);
+    String mixId = resolveMixId(mixShareLink, resolved.resolvedUrl(), resolved.normalizedCookie());
+    return collectAwemeProfileList(fetchMixAwemeList(mixId, resolved.normalizedCookie()));
+  }
+
+  private SingleAwemeContext resolveSingleAwemeContext(String shareLink, String cookie)
+      throws IOException {
+    if (shareLink == null || shareLink.trim().isEmpty()) {
+      throw new IllegalArgumentException("shareLink is blank");
+    }
+
+    ResolvedShareLink resolved = resolveShareLink(shareLink, cookie);
+    String awemeId =
+        extractAwemeId(resolved.resolvedUrl())
+            .orElseGet(
+                () ->
+                    extractAwemeId(shareLink)
+                        .orElseThrow(
+                            () ->
+                                new IllegalArgumentException(
+                                    "Cannot extract aweme_id from shareLink")));
+    JsonNode aweme = fetchAwemeDetail(awemeId, resolved.normalizedCookie());
+    return new SingleAwemeContext(awemeId, aweme);
+  }
+
+  private ResolvedShareLink resolveShareLink(String shareLink, String cookie) {
+    String normalizedCookie = normalizeCookie(cookie);
+    Optional<String> extractedUrl = ShareUrls.firstUrl(shareLink);
+    if (extractedUrl.isPresent() && !isTrustedShareUrl(extractedUrl.get())) {
+      throw new IllegalArgumentException("Unsupported share link host");
+    }
+    String rawUrl = extractedUrl.orElse(shareLink.trim());
+    String resolvedUrl =
+        hasDirectIdentifier(rawUrl) ? rawUrl : resolveFinalUrl(rawUrl, normalizedCookie);
+    if (ShareUrls.firstUrl(resolvedUrl).isPresent() && !isTrustedShareUrl(resolvedUrl)) {
+      throw new IllegalArgumentException("Unsupported resolved share link host");
+    }
+    return new ResolvedShareLink(normalizedCookie, resolvedUrl);
+  }
+
+  private boolean hasDirectIdentifier(String url) {
+    if (url == null || url.isBlank() || url.contains("v.douyin.com")) {
+      return false;
+    }
+    return extractAwemeId(url).isPresent()
+        || extractSecUserId(url).isPresent()
+        || extractMixId(url).isPresent();
+  }
+
+  private List<AwemeProfile> collectAwemeProfileList(List<JsonNode> awemeList)
+      throws IOException {
+    List<AwemeProfile> results = new ArrayList<>(awemeList.size());
+    IOException lastError = null;
+    for (JsonNode aweme : awemeList) {
+      if (aweme == null) {
+        continue;
+      }
+      String awemeId = aweme.path("aweme_id").asText("").trim();
+      if (awemeId.isEmpty()) {
+        continue;
+      }
+      try {
+        results.add(collectAwemeProfileFromNode(aweme, awemeId));
+      } catch (IOException e) {
+        lastError = e;
+      }
+    }
+    if (results.isEmpty() && lastError != null) {
+      throw lastError;
+    }
+    return Collections.unmodifiableList(results);
+  }
+
+  private AwemeProfile collectAwemeProfileFromNode(JsonNode aweme, String fallbackAwemeId)
+      throws IOException {
+    String awemeId = aweme.path("aweme_id").asText("").trim();
+    if (awemeId.isEmpty()) {
+      awemeId = fallbackAwemeId == null ? "" : fallbackAwemeId.trim();
+    }
+    if (awemeId.isEmpty()) {
+      throw new IOException("aweme_id is missing in aweme payload");
+    }
+
+    MediaType mediaType = isImagePost(aweme) ? MediaType.IMAGE : MediaType.VIDEO;
+    String desc = aweme.path("desc").asText("");
+    long createTime = aweme.path("create_time").asLong(0L);
+    String authorNickname = aweme.path("author").path("nickname").asText("");
+    String authorSecUserId = aweme.path("author").path("sec_uid").asText("");
+    String collectionTitle = aweme.path("mix_info").path("mix_name").asText("").trim();
+    List<String> thumbnailUrls;
+    List<String> downloadUrls;
+    List<MediaType> imageMediaTypes;
+
+    if (mediaType == MediaType.IMAGE) {
+      ImageAssetCollection imageAssets = collectImageAssets(aweme);
+      thumbnailUrls = imageAssets.thumbnailUrls();
+      downloadUrls = imageAssets.downloadUrls();
+      imageMediaTypes = imageAssets.mediaTypes();
+      if (thumbnailUrls.isEmpty()) {
+        thumbnailUrls = collectThumbnailUrls(aweme);
+      }
+    } else {
+      thumbnailUrls = collectThumbnailUrls(aweme);
+      downloadUrls = collectVideoUrlCandidates(aweme);
+      imageMediaTypes = List.of();
+    }
+    String thumbnailUrl = thumbnailUrls.isEmpty() ? "" : thumbnailUrls.get(0);
+
+    return new AwemeProfile(
+        Platform.DOUYIN,
+        awemeId,
+        mediaType,
+        desc,
+        createTime,
+        authorNickname,
+        authorSecUserId,
+        collectionTitle,
+        thumbnailUrl,
+        thumbnailUrls,
+        downloadUrls,
+        imageMediaTypes);
+  }
+
+  private String resolveSecUserId(String sourceText, String resolvedUrl, String cookie)
+      throws IOException {
+    Optional<String> secUserId = extractSecUserId(resolvedUrl);
+    if (secUserId.isEmpty()) secUserId = extractSecUserId(sourceText);
+    // Only attempt to scrape sec_user_id from HTML when the link itself looks like an account link.
+    // Otherwise (e.g. aweme/mix links), logged-in cookies may cause us to capture the *current
+    // user* secUid.
+    boolean isSelfUserPage =
+        resolvedUrl != null
+            && (resolvedUrl.contains("/user/self") || resolvedUrl.contains("/user/me"));
+    if (secUserId.isEmpty()
+        && !isSelfUserPage
+        && (isAccountLink(resolvedUrl) || isAccountLink(sourceText))) {
+      secUserId = fetchSecUserIdFromPage(resolvedUrl, cookie);
+    }
+
+    return secUserId
+        .map(String::trim)
+        .filter(s -> !s.isEmpty())
+        .orElseThrow(
+            () -> new IOException("Cannot extract sec_user_id from account share link"));
+  }
+
+  private String resolveMixId(String sourceText, String resolvedUrl, String cookie)
+      throws IOException {
+    Optional<String> mixId = extractMixId(resolvedUrl);
+    if (mixId.isEmpty()) mixId = extractMixId(sourceText);
+    if (mixId.isEmpty()) mixId = fetchMixIdFromPage(resolvedUrl, cookie);
+
+    if (mixId.isPresent() && !mixId.get().isEmpty()) {
+      return mixId.get();
+    }
+
+    Optional<String> awemeId = extractAwemeId(resolvedUrl);
+    if (awemeId.isEmpty()) awemeId = extractAwemeId(sourceText);
+    if (awemeId.isPresent()) {
+      JsonNode aweme = fetchAwemeDetail(awemeId.get(), cookie);
+      String resolvedMixId = aweme.path("mix_info").path("mix_id").asText("").trim();
+      if (!resolvedMixId.isEmpty()) {
+        return resolvedMixId;
+      }
+    }
+
+    throw new IOException("Cannot extract mix_id from mix share link");
+  }
+
+  private List<JsonNode> fetchAccountAwemeList(
+      String secUserId,
+      String cookie,
+      java.util.function.Consumer<List<JsonNode>> onPageNodes)
+      throws IOException {
+    String uifid = extractCookieValue(cookie, "UIFID");
+    if (uifid == null) uifid = extractCookieValue(cookie, "uifid");
+    if (uifid == null || uifid.isBlank()) {
+      throw new AuthRequiredException("Login cookies (UIFID) required for account work list");
+    }
+
+    incompletePagination = false;
+    long cursor = 0;
+    boolean hasMore = true;
+    int pageCount = 0;
+    int emptyStreak = 0;
+    long lastCursor = Long.MIN_VALUE;
+    List<JsonNode> awemeList = new ArrayList<>();
+    LinkedHashSet<String> seenAwemeIds = new LinkedHashSet<>();
+    String accountReferer = "https://www.douyin.com/user/" + secUserId;
+    String postApi = "https://www.douyin.com/aweme/v1/web/aweme/post/";
+
+    while (hasMore
+        && pageCount < DEFAULT_MAX_PAGES
+        && !cancelled
+        && !Thread.currentThread().isInterrupted()) {
+      if (pageCount > 0 && !sleepInterruptibly(250L)) {
+        incompletePagination = true;
+        break;
+      }
+      Map<String, String> extraParams = buildAccountListParams(secUserId, cursor);
+      JsonNode pageData;
+      try {
+        pageData = fetchAccountPageWithRecovery(postApi, extraParams, cookie, accountReferer);
+      } catch (IOException webError) {
+        if (!awemeList.isEmpty()) {
+          incompletePagination = true;
+          break;
+        }
+        throw webError;
+      }
+
+      JsonNode items = pageData.path("aweme_list");
+      if (!items.isArray()) {
+        if (!awemeList.isEmpty()) {
+          incompletePagination = true;
+          break;
+        }
+        throw new IOException("aweme_list is missing in account list response");
+      }
+      List<JsonNode> pageNodes = new ArrayList<>();
+      for (JsonNode item : items) {
+        if (item.isObject()) {
+          String awemeId = item.path("aweme_id").asText("").trim();
+          if (!awemeId.isEmpty() && !seenAwemeIds.add(awemeId)) {
+            continue;
+          }
+          awemeList.add(item);
+          pageNodes.add(item);
+        }
+      }
+      if (onPageNodes != null && !pageNodes.isEmpty()) {
+        onPageNodes.accept(pageNodes);
+      }
+
+      emptyStreak = pageNodes.isEmpty() ? emptyStreak + 1 : 0;
+      hasMore = parseHasMore(pageData.path("has_more"));
+      long nextCursor = pageData.path("max_cursor").asLong(cursor);
+      pageCount++;
+
+      if (hasMore
+          && (emptyStreak >= MAX_CONSECUTIVE_EMPTY_PAGES
+              || nextCursor <= 0
+              || nextCursor == cursor
+              || (lastCursor != Long.MIN_VALUE && nextCursor == lastCursor))) {
+        break;
+      }
+      lastCursor = cursor;
+      cursor = nextCursor;
+    }
+
+    return awemeList;
+  }
+
+  private JsonNode fetchAccountPageWithRecovery(
+      String postApi, Map<String, String> extraParams, String cookie, String accountReferer)
+      throws IOException {
+    IOException lastError = null;
+    for (int attempt = 0; attempt < MAX_ACCOUNT_PAGE_ATTEMPTS; attempt++) {
+      if (attempt > 0 && !sleepInterruptibly(PAGE_RETRY_DELAYS_MS[attempt - 1])) {
+        throw new IOException("Request cancelled");
+      }
+      String query = buildWebListQuery(extraParams, cookie, postApi);
+      try {
+        return fetchPagedAwemeList(
+            Collections.singletonList(postApi + "?" + query),
+            cookie,
+            "account",
+            accountReferer);
+      } catch (IOException error) {
+        lastError = error;
+      }
+    }
+    throw lastError;
+  }
+
+  private boolean sleepInterruptibly(long millis) {
+    if (cancelled || Thread.currentThread().isInterrupted()) {
+      return false;
+    }
+    try {
+      Thread.sleep(millis);
+      return !cancelled;
+    } catch (InterruptedException ignored) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  private List<JsonNode> fetchMixAwemeList(String mixId, String cookie)
+      throws IOException {
+    long cursor = 0;
+    boolean hasMore = true;
+    int pageCount = 0;
+    int emptyStreak = 0;
+    long lastCursor = Long.MIN_VALUE;
+    List<JsonNode> awemeList = new ArrayList<>();
+    LinkedHashSet<String> seenAwemeIds = new LinkedHashSet<>();
+
+    while (hasMore && pageCount < DEFAULT_MAX_PAGES && !cancelled && !Thread.currentThread().isInterrupted()) {
+      if (pageCount > 0 && !sleepInterruptibly(150L)) {
+        break;
+      }
+      Map<String, String> extraParams = new LinkedHashMap<>();
+      extraParams.put("mix_id", mixId);
+      extraParams.put("cursor", String.valueOf(cursor));
+      extraParams.put("count", String.valueOf(MIX_PAGE_SIZE));
+
+      String mixApi = "https://www.douyin.com/aweme/v1/web/mix/aweme/";
+      String query = buildWebListQuery(extraParams, cookie, mixApi);
+      JsonNode pageData;
+      try {
+        pageData =
+            fetchPagedAwemeList(
+                Arrays.asList(
+                    "https://www.douyin.com/aweme/v1/web/mix/aweme/?" + query,
+                    "https://www.iesdouyin.com/aweme/v1/web/mix/aweme/?" + query),
+                cookie,
+                "mix");
+      } catch (IOException webError) {
+        if (!awemeList.isEmpty()) {
+          break;
+        }
+        throw webError;
+      }
+
+      JsonNode items = pageData.path("aweme_list");
+      if (!items.isArray()) {
+        if (!awemeList.isEmpty()) {
+          break;
+        }
+        throw new IOException("aweme_list is missing in mix list response");
+      }
+      int newItemCount = 0;
+      for (JsonNode item : items) {
+        if (item.isObject()) {
+          String awemeId = item.path("aweme_id").asText("").trim();
+          if (!awemeId.isEmpty() && !seenAwemeIds.add(awemeId)) {
+            continue;
+          }
+          awemeList.add(item);
+          newItemCount++;
+        }
+      }
+
+      emptyStreak = newItemCount == 0 ? emptyStreak + 1 : 0;
+      hasMore = parseHasMore(pageData.path("has_more"));
+      long nextCursor = pageData.path("cursor").asLong(cursor);
+      pageCount++;
+
+      if (hasMore
+          && (emptyStreak >= MAX_CONSECUTIVE_EMPTY_PAGES
+              || nextCursor <= 0
+              || nextCursor == cursor
+              || (lastCursor != Long.MIN_VALUE && nextCursor == lastCursor))) {
+        break;
+      }
+      lastCursor = cursor;
+      cursor = nextCursor;
+    }
+
+    return awemeList;
+  }
+
+  private JsonNode fetchPagedAwemeList(List<String> apiUrls, String cookie, String listType)
+      throws IOException {
+    return fetchPagedAwemeList(apiUrls, cookie, listType, DEFAULT_REFERER);
+  }
+
+  private JsonNode fetchPagedAwemeList(
+      List<String> apiUrls, String cookie, String listType, String referer) throws IOException {
+    List<String> attempts = new ArrayList<>();
+    boolean sawAuthBlocked = false;
+
+    for (String apiUrl : apiUrls) {
+      if (cancelled || Thread.currentThread().isInterrupted()) {
+        throw new IOException("Request cancelled");
+      }
+      try {
+        Request request =
+            requestBuilder(apiUrl, cookie, referer)
+                .get()
+                .header("Accept", "*/*")
+                .build();
+
+        try (Response response = httpClient.newCall(request).execute()) {
+          ResponseBody bodyObj = response.body();
+          String body = bodyObj != null ? bodyObj.string().trim() : "";
+          if (response.code() == 403
+              || body.contains("Uifid Not Found")
+              || body.contains("ArgusSecurityPlugin")) {
+            sawAuthBlocked = true;
+          }
+          if (body.isEmpty()) {
+            attempts.add("HTTP=" + response.code() + ", URL=" + apiUrl + ", BODY=<empty>");
+            continue;
+          }
+
+          JsonNode root = MAPPER.readTree(body);
+          if (response.isSuccessful()
+              && root != null
+              && root.path("status_code").asInt(0) == 0
+              && root.path("aweme_list").isArray()) {
+            return root;
+          }
+          attempts.add("HTTP=" + response.code() + ", URL=" + apiUrl + ", BODY=" + shortBody(body));
+        }
+      } catch (IOException | RuntimeException e) {
+        attempts.add(
+            "ERR="
+                + e.getClass().getSimpleName()
+                + ", URL="
+                + apiUrl
+                + ", MSG="
+                + shortBody(e.getMessage()));
+      }
+    }
+
+    String detail =
+        "Cannot fetch "
+            + listType
+            + " work list. Tried "
+            + apiUrls.size()
+            + " endpoints. "
+            + String.join(" | ", attempts);
+    if (sawAuthBlocked) {
+      throw new AuthRequiredException(detail);
+    }
+    throw new IOException(detail);
+  }
+
+  private String resolveFinalUrl(String url, String cookie) {
+    OkHttpClient noRedirectClient =
+        httpClient.newBuilder().followRedirects(false).followSslRedirects(false).build();
+    String current = url;
+    for (int hop = 0; hop < 5; hop++) {
+      Request request;
+      try {
+        request =
+            requestBuilder(current, cookie)
+                .get()
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .build();
+      } catch (Exception ignored) {
+        return current;
+      }
+
+      try (Response response = noRedirectClient.newCall(request).execute()) {
+        String location = response.header("Location");
+        if (response.isRedirect() && location != null && !location.isBlank()) {
+          okhttp3.HttpUrl resolved = response.request().url().resolve(location.trim());
+          if (resolved == null) {
+            return current;
+          }
+          current = resolved.toString();
+          if (hasDirectIdentifier(current)) {
+            return current;
+          }
+          continue;
+        }
+        return response.request().url().toString();
+      } catch (IOException e) {
+        return current;
+      }
+    }
+    return current;
+  }
+
+  private boolean hasUifid(String cookie) {
+    String uifid = extractCookieValue(cookie, "UIFID");
+    if (uifid == null) uifid = extractCookieValue(cookie, "uifid");
+    return uifid != null && !uifid.isBlank();
+  }
+
+  private JsonNode fetchAwemeDetail(String awemeId, String cookie)
+      throws IOException {
+    boolean hasUifid = hasUifid(cookie);
+    if (!hasUifid) {
+      Optional<JsonNode> mobileDetail =
+          DouyinMobileClient.fetchAwemeDetail(httpClient, MAPPER, awemeId);
+      if (mobileDetail.isPresent()) {
+        return mobileDetail.get();
+      }
+    }
+
+    String detailQuery = hasUifid ? buildWebDetailQuery(awemeId, cookie) : "";
+    List<String> candidates =
+        hasUifid
+            ? Arrays.asList(
+                "https://www.douyin.com/aweme/v1/web/aweme/detail/?" + detailQuery,
+                "https://www.iesdouyin.com/aweme/v1/web/aweme/detail/?" + detailQuery,
+                "https://www.iesdouyin.com/web/api/v2/aweme/iteminfo/?item_ids="
+                    + quotePlus(awemeId))
+            : Collections.singletonList(
+                "https://www.iesdouyin.com/web/api/v2/aweme/iteminfo/?item_ids="
+                    + quotePlus(awemeId));
+
+    List<String> attempts = new ArrayList<>();
+    String lastFilterReason = "";
+    boolean sawAuthBlocked = false;
+    for (String apiUrl : candidates) {
+      try {
+        Request request =
+            requestBuilder(apiUrl, cookie)
+                .get()
+                .header("Accept", "*/*")
+                .build();
+
+        try (Response response = httpClient.newCall(request).execute()) {
+          ResponseBody bodyObj = response.body();
+          String body = bodyObj != null ? bodyObj.string() : "";
+          body = body.trim();
+
+          JsonNode root = readDetailBody(body);
+          Optional<JsonNode> aweme = parseAwemeNode(root);
+          if (aweme.isPresent()) {
+            return aweme.get();
+          }
+
+          if (response.code() == 403
+              || body.contains("Uifid Not Found")
+              || body.contains("ArgusSecurityPlugin")) {
+            sawAuthBlocked = true;
+          }
+          String filterReason = extractFilterReason(root);
+          if (!filterReason.isEmpty() && lastFilterReason.isEmpty()) {
+            lastFilterReason = filterReason;
+          }
+
+          attempts.add("HTTP=" + response.code() + ", URL=" + apiUrl + ", BODY=" + shortBody(body));
+        }
+      } catch (IOException | RuntimeException e) {
+        attempts.add(
+            "ERR="
+                + e.getClass().getSimpleName()
+                + ", URL="
+                + apiUrl
+                + ", MSG="
+                + shortBody(e.getMessage()));
+      }
+    }
+
+    if (hasUifid) {
+      Optional<JsonNode> mobileDetail =
+          DouyinMobileClient.fetchAwemeDetail(httpClient, MAPPER, awemeId);
+      if (mobileDetail.isPresent()) {
+        return mobileDetail.get();
+      }
+    }
+
+    String detail =
+        "Cannot parse aweme detail for aweme_id="
+            + awemeId
+            + ". Tried "
+            + candidates.size()
+            + " endpoints. "
+            + String.join(" | ", attempts);
+    if (!lastFilterReason.isEmpty()) {
+      throw new FilterException(lastFilterReason, detail);
+    }
+    if (sawAuthBlocked) {
+      throw new AuthRequiredException(detail);
+    }
+    throw new IOException(detail);
+  }
+
+  private JsonNode readDetailBody(String body) {
+    if (body.startsWith("{")) {
+      try {
+        return MAPPER.readTree(body);
+      } catch (IOException ignored) {
+        // A malformed response is reported with the failed endpoint below.
+      }
+    }
+    return MAPPER.missingNode();
+  }
+
+  private static String extractFilterReason(JsonNode root) {
+    String reason = root.path("filter_detail").path("filter_reason").asText("").trim();
+    if (!reason.isEmpty()) {
+      return reason;
+    }
+    String detailMsg = root.path("filter_detail").path("detail_msg").asText("").trim();
+    if (!detailMsg.isEmpty()) {
+      return detailMsg;
+    }
+    String statusMsg = root.path("status_msg").asText("").trim();
+    if (!statusMsg.isEmpty() && root.path("status_code").asInt(0) != 0) {
+      return statusMsg;
+    }
+    return "";
+  }
+
+  private static Optional<JsonNode> parseAwemeNode(JsonNode root) {
+    JsonNode itemList = root.path("item_list");
+    if (itemList.isArray() && !itemList.isEmpty()) {
+      return Optional.of(itemList.get(0));
+    }
+
+    JsonNode awemeDetail = root.path("aweme_detail");
+    if (awemeDetail.isObject() && !awemeDetail.isEmpty()) {
+      return Optional.of(awemeDetail);
+    }
+
+    JsonNode nestedAwemeDetail = root.path("data").path("aweme_detail");
+    if (nestedAwemeDetail.isObject() && !nestedAwemeDetail.isEmpty()) {
+      return Optional.of(nestedAwemeDetail);
+    }
+
+    JsonNode awemeList = root.path("aweme_list");
+    if (awemeList.isArray() && !awemeList.isEmpty()) {
+      return Optional.of(awemeList.get(0));
+    }
+
+    return Optional.empty();
+  }
+
+  private String buildWebDetailQuery(String awemeId, String cookie) {
+    Map<String, String> params = buildCommonWebParams(cookie, "190500", "19.5.0");
+    params.put("aweme_id", awemeId);
+    return buildSignedQuery("https://www.douyin.com/aweme/v1/web/aweme/detail/", params);
+  }
+
+  private String buildWebListQuery(Map<String, String> extraParams, String cookie, String apiUrl) {
+    Map<String, String> params = buildCommonWebParams(cookie, "170400", "17.4.0");
+    if (extraParams != null) {
+      params.putAll(extraParams);
+    }
+    return buildSignedQuery(apiUrl, params);
+  }
+
+  private Map<String, String> buildCommonWebParams(
+      String cookie, String versionCode, String versionName) {
+    Map<String, String> params = new LinkedHashMap<>();
+    String uifid = extractCookieValue(cookie, "UIFID");
+    if (uifid == null) uifid = extractCookieValue(cookie, "uifid");
+    if (uifid == null) uifid = "";
+
+    String msToken = extractCookieValue(cookie, "msToken");
+    if (msToken == null) msToken = "";
+
+    params.put("device_platform", "webapp");
+    params.put("aid", "6383");
+    params.put("channel", "channel_pc_web");
+    params.put("update_version_code", "170400");
+    params.put("pc_client_type", "1");
+    params.put("pc_libra_divert", "Mac");
+    params.put("support_h265", "1");
+    params.put("support_dash", "1");
+    params.put("version_code", versionCode);
+    params.put("version_name", versionName);
+    params.put("cookie_enabled", "true");
+    params.put("screen_width", "1536");
+    params.put("screen_height", "864");
+    params.put("browser_language", "zh-CN");
+    params.put("browser_platform", "MacIntel");
+    params.put("browser_name", "Chrome");
+    params.put("browser_version", "146.0.0.0");
+    params.put("browser_online", "true");
+    params.put("engine_name", "Blink");
+    params.put("engine_version", "146.0.0.0");
+    params.put("os_name", "Mac OS");
+    params.put("os_version", "10.15.7");
+    params.put("cpu_core_num", "16");
+    params.put("device_memory", "8");
+    params.put("platform", "PC");
+    params.put("downlink", "10");
+    params.put("effective_type", "4g");
+    params.put("round_trip_time", "200");
+    params.put("uifid", uifid);
+    params.put("msToken", msToken);
+    return params;
+  }
+
+  private String buildSignedQuery(String apiUrl, Map<String, String> params) {
+    String query = encodeQueryParams(params);
+    String uifid = isSignProtected(apiUrl) ? extractQueryValue(query, "uifid") : "";
+    boolean webSign = !uifid.isEmpty();
+    if (webSign) {
+      query = WebSignGenerator.normalizeQuery(query);
+    }
+    if (aBogusGenerator == null) aBogusGenerator = new ABogusGenerator(DEFAULT_USER_AGENT);
+    String aBogus = aBogusGenerator.getValue(query);
+    String signedQuery = query + "&a_bogus=" + WebSignGenerator.quote(aBogus, "");
+    if (webSign) {
+      signedQuery = WebSignGenerator.sign(signedQuery, uifid, System.currentTimeMillis() / 1000L);
+    }
+    return signedQuery;
+  }
+
+  private static boolean isSignProtected(String apiUrl) {
+    String path;
+    try {
+      path = URI.create(apiUrl).getPath();
+    } catch (Exception e) {
+      return false;
+    }
+    if (path == null || !path.startsWith("/")) {
+      path = "/" + (path == null ? "" : path);
+    }
+    if (!path.endsWith("/")) {
+      path += "/";
+    }
+    for (String candidate : SIGNED_PATHS) {
+      if (path.equals(candidate)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String extractQueryValue(String query, String name) {
+    for (String part : query.split("&")) {
+      if (part.isEmpty()) {
+        continue;
+      }
+      int separator = part.indexOf('=');
+      String key = separator >= 0 ? part.substring(0, separator) : part;
+      if (name.equals(WebSignGenerator.unquote(key))) {
+        String value = separator >= 0 ? part.substring(separator + 1) : "";
+        return WebSignGenerator.unquote(value);
+      }
+    }
+    return "";
+  }
+
+  private static String encodeQueryParams(Map<String, String> params) {
+    StringBuilder sb = new StringBuilder();
+    boolean first = true;
+    for (Map.Entry<String, String> entry : params.entrySet()) {
+      if (!first) {
+        sb.append("&");
+      }
+      first = false;
+      sb.append(quotePlus(entry.getKey())).append("=").append(quotePlus(entry.getValue()));
+    }
+    return sb.toString();
+  }
+
+  private static String quotePlus(String value) {
+    String input = value == null ? "" : value;
+    StringBuilder builder = new StringBuilder(input.length());
+    byte[] encoded = input.getBytes(StandardCharsets.UTF_8);
+    for (byte item : encoded) {
+      int unsigned = item & 0xFF;
+      if ((unsigned >= 'a' && unsigned <= 'z')
+          || (unsigned >= 'A' && unsigned <= 'Z')
+          || (unsigned >= '0' && unsigned <= '9')
+          || unsigned == '_'
+          || unsigned == '.'
+          || unsigned == '-'
+          || unsigned == '~') {
+        builder.append((char) unsigned);
+      } else if (unsigned == ' ') {
+        builder.append('+');
+      } else {
+        builder.append('%');
+        builder.append(Character.toUpperCase(Character.forDigit((unsigned >> 4) & 0xF, 16)));
+        builder.append(Character.toUpperCase(Character.forDigit(unsigned & 0xF, 16)));
+      }
+    }
+    return builder.toString();
+  }
+
+  private String extractCookieValue(String cookie, String name) {
+    String normalizedCookie = normalizeCookie(cookie);
+    if (normalizedCookie.trim().isEmpty()) {
+      return null;
+    }
+
+    Pattern pattern = Pattern.compile("(?:^|;\\s*)" + Pattern.quote(name) + "=([^;]*)");
+    Matcher matcher = pattern.matcher(normalizedCookie);
+    if (matcher.find()) {
+      String val = matcher.group(1);
+      return val != null ? val.trim() : null;
+    }
+    return null;
+  }
+
+  private Optional<String> extractSecUserId(String text) {
+    if (text == null || text.trim().isEmpty()) {
+      return Optional.empty();
+    }
+
+    String trimmed = text.trim();
+    if (trimmed.matches("MS4w[0-9A-Za-z._-]+")) {
+      return Optional.of(trimmed);
+    }
+
+    Matcher pathMatcher = SEC_USER_ID_URL_PATTERN.matcher(trimmed);
+    if (pathMatcher.find()) {
+      String candidate = decodeUrlValue(pathMatcher.group(1));
+      if (candidate != null) {
+        candidate = candidate.trim();
+        if (candidate.matches("MS4w[0-9A-Za-z._-]+")) {
+          return Optional.of(candidate);
+        }
+      }
+    }
+
+    Matcher queryMatcher = SEC_USER_ID_QUERY_PATTERN.matcher(trimmed);
+    if (queryMatcher.find()) {
+      String candidate = decodeUrlValue(queryMatcher.group(1));
+      if (candidate != null) {
+        candidate = candidate.trim();
+        if (candidate.matches("MS4w[0-9A-Za-z._-]+")) {
+          return Optional.of(candidate);
+        }
+      }
+    }
+
+    Matcher jsonMatcher = SEC_USER_ID_JSON_PATTERN.matcher(trimmed);
+    if (jsonMatcher.find()) {
+      String candidate = decodeUrlValue(jsonMatcher.group(1));
+      if (candidate != null) {
+        candidate = candidate.trim();
+        if (candidate.matches("MS4w[0-9A-Za-z._-]+")) {
+          return Optional.of(candidate);
+        }
+      }
+    }
+
+    return Optional.empty();
+  }
+
+  private Optional<String> extractMixId(String text) {
+    if (text == null || text.trim().isEmpty()) {
+      return Optional.empty();
+    }
+
+    Matcher pathMatcher = MIX_ID_URL_PATTERN.matcher(text);
+    if (pathMatcher.find()) {
+      return Optional.ofNullable(pathMatcher.group(1));
+    }
+
+    Matcher queryMatcher = MIX_ID_QUERY_PATTERN.matcher(text);
+    if (queryMatcher.find()) {
+      return Optional.ofNullable(queryMatcher.group(1));
+    }
+
+    Matcher jsonMatcher = MIX_ID_JSON_PATTERN.matcher(text);
+    if (jsonMatcher.find()) {
+      return Optional.ofNullable(jsonMatcher.group(1));
+    }
+
+    return Optional.empty();
+  }
+
+  private Optional<String> fetchSecUserIdFromPage(String url, String cookie) {
+    Optional<String> page = fetchPageContent(url, cookie);
+    if (page.isEmpty()) {
+      return Optional.empty();
+    }
+    return extractSecUserIdFromPage(page.get());
+  }
+
+  private Optional<String> extractSecUserIdFromPage(String html) {
+    if (html == null || html.trim().isEmpty()) {
+      return Optional.empty();
+    }
+
+    // Prefer URL-shaped occurrences; avoid JSON "secUid" which may be the logged-in user.
+    Matcher pathMatcher = SEC_USER_ID_URL_PATTERN.matcher(html);
+    while (pathMatcher.find()) {
+      String candidate = decodeUrlValue(pathMatcher.group(1));
+      if (candidate != null) {
+        candidate = candidate.trim();
+        if (candidate.startsWith("MS4w")) {
+          return Optional.of(candidate);
+        }
+      }
+    }
+
+    Matcher queryMatcher = SEC_USER_ID_QUERY_PATTERN.matcher(html);
+    while (queryMatcher.find()) {
+      String candidate = decodeUrlValue(queryMatcher.group(1));
+      if (candidate != null) {
+        candidate = candidate.trim();
+        if (candidate.startsWith("MS4w")) {
+          return Optional.of(candidate);
+        }
+      }
+    }
+
+    return Optional.empty();
+  }
+
+  private Optional<String> fetchMixIdFromPage(String url, String cookie) {
+    Optional<String> page = fetchPageContent(url, cookie);
+    if (page.isEmpty()) {
+      return Optional.empty();
+    }
+    return extractMixId(page.get());
+  }
+
+  private Optional<String> fetchPageContent(String url, String cookie) {
+    try {
+      Request request =
+          requestBuilder(url, cookie)
+              .get()
+              .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+              .build();
+      try (Response response = httpClient.newCall(request).execute()) {
+        ResponseBody bodyObj = response.body();
+        String body = bodyObj != null ? bodyObj.string() : "";
+        if (body.trim().isEmpty()) {
+          return Optional.empty();
+        }
+        return Optional.of(body);
+      }
+    } catch (Exception e) {
+      return Optional.empty();
+    }
+  }
+
+  private boolean isImagePost(JsonNode aweme) {
+    JsonNode images = aweme.path("images");
+    if (images.isArray() && !images.isEmpty()) {
+      return true;
+    }
+    JsonNode imagePostImages = aweme.path("image_post_info").path("images");
+    return imagePostImages.isArray() && !imagePostImages.isEmpty();
+  }
+
+  private ImageAssetCollection collectImageAssets(JsonNode aweme) {
+    List<ImageAsset> assets = new ArrayList<>();
+
+    JsonNode images = aweme.path("images");
+    if (images.isArray() && !images.isEmpty()) {
+      appendImageAssets(assets, images);
+    }
+
+    JsonNode imagePostImages = aweme.path("image_post_info").path("images");
+    if (assets.isEmpty() && imagePostImages.isArray() && !imagePostImages.isEmpty()) {
+      appendImageAssets(assets, imagePostImages);
+    }
+
+    return ImageAssetCollection.from(assets);
+  }
+
+  private void appendImageAssets(List<ImageAsset> assets, JsonNode images) {
+    if (assets == null || !images.isArray()) {
+      return;
+    }
+    for (JsonNode image : images) {
+      if (image == null || image.isNull()) {
+        continue;
+      }
+      Optional<String> livePhotoVideoUrl = pickLivePhotoVideoUrl(image);
+      String original = pickImageDownloadUrl(image).orElse(null);
+      boolean hasMotion = List.of(image.path("video"), image.path("live_photo").path("video"),
+          image.path("motion_photo").path("video")).stream().anyMatch(node -> node.isObject() && !node.isEmpty());
+      if (original == null || (hasMotion && livePhotoVideoUrl.isEmpty())) {
+        assets.clear();
+        return;
+      }
+      if (livePhotoVideoUrl.isPresent()) {
+        assets.add(new ImageAsset(original, livePhotoVideoUrl.get(), MediaType.VIDEO));
+        continue;
+      }
+      String thumbnailUrl = pickImageThumbnailUrl(image).orElse("");
+      assets.add(new ImageAsset(thumbnailUrl, original, MediaType.IMAGE));
+    }
+  }
+
+  private Optional<String> pickImageDownloadUrl(JsonNode image) {
+    return pickUnmarkedUrl(image.path("watermark_free_download_url_list"), false)
+        .or(() -> pickUnmarkedUrl(image.path("origin_url").path("url_list"), false))
+        .or(() -> pickUnmarkedUrl(image.path("url_list"), false))
+        .or(() -> pickUnmarkedUrl(image.path("display_image").path("url_list"), false));
+  }
+
+  private Optional<String> pickLivePhotoVideoUrl(JsonNode image) {
+    for (JsonNode clip : List.of(image.path("video"), image.path("live_photo").path("video"),
+        image.path("motion_photo").path("video"))) {
+      if (!clip.isObject() || clip.isEmpty()) continue;
+      for (String address : List.of("play_addr_h264", "play_addr_265", "play_addr")) {
+        var playable = pickUnmarkedUrl(clip.path(address).path("url_list"), true);
+        if (playable.isPresent()) return playable;
+      }
+      var direct = pickUnmarkedUrl(clip.path("url_list"), true);
+      if (direct.isPresent()) return direct;
+    }
+    return Optional.empty();
+  }
+
+  private Optional<String> pickUnmarkedUrl(JsonNode urls, boolean video) {
+    if (!urls.isArray()) return Optional.empty();
+    for (int index = urls.size() - 1; index >= 0; index--) {
+      String url = urls.get(index).asText("").trim();
+      if (video) url = com.xposed.douyinhelper.util.UrlParser.INSTANCE.rewritePlayPath(url);
+      if ((url.startsWith("https://") || url.startsWith("http://")) && !DouyinMediaUrls.hasWatermark(url)) {
+        return Optional.of(url);
+      }
+    }
+    return Optional.empty();
+  }
+
+  private List<String> collectThumbnailUrls(JsonNode aweme) {
+    LinkedHashSet<String> urls = new LinkedHashSet<>();
+
+    if (isImagePost(aweme)) {
+      appendImageThumbnailUrls(urls, aweme.path("images"));
+      appendImageThumbnailUrls(urls, aweme.path("image_post_info").path("images"));
+      if (!urls.isEmpty()) {
+        return List.copyOf(urls);
+      }
+    }
+
+    appendUrlListCandidates(urls, aweme.path("video").path("cover").path("url_list"));
+    appendUrlListCandidates(urls, aweme.path("video").path("origin_cover").path("url_list"));
+    appendUrlListCandidates(urls, aweme.path("video").path("dynamic_cover").path("url_list"));
+
+    return List.copyOf(urls);
+  }
+
+  private void appendImageThumbnailUrls(LinkedHashSet<String> urls, JsonNode images) {
+    if (!images.isArray()) {
+      return;
+    }
+    for (JsonNode image : images) {
+      Optional<String> url = pickImageThumbnailUrl(image);
+      url.ifPresent(urls::add);
+    }
+  }
+
+  private Optional<String> pickImageThumbnailUrl(JsonNode image) {
+    return pickUnmarkedUrl(image.path("display_image").path("url_list"), false)
+        .or(() -> pickImageDownloadUrl(image));
+  }
+
+  private List<String> collectVideoUrlCandidates(JsonNode aweme) {
+    LinkedHashSet<String> urls = new LinkedHashSet<>();
+    LinkedHashSet<String> playUris = new LinkedHashSet<>();
+    List<VideoCandidate> qualityCandidates = new ArrayList<>();
+
+    JsonNode bitRates = aweme.path("video").path("bit_rate");
+    if (bitRates.isArray()) {
+      for (JsonNode bitRate : bitRates) {
+        JsonNode playAddr = bitRate.path("play_addr");
+        Optional<String> url = pickUnmarkedUrl(playAddr.path("url_list"), true);
+        if (url.isEmpty()) {
+          continue;
+        }
+        playUris.add(playAddr.path("uri").asText("").trim());
+        qualityCandidates.add(
+            new VideoCandidate(
+                playAddr.path("height").asInt(-1),
+                playAddr.path("width").asInt(-1),
+                bitRate.path("FPS").asInt(-1),
+                bitRate.path("bit_rate").asInt(-1),
+                playAddr.path("data_size").asLong(-1),
+                url.get()));
+      }
+    }
+
+    JsonNode video = aweme.path("video");
+    // Explicit dimensions can identify a better full-file source outside the bitrate ladder.
+    // Keep the original ranking on ties, missing dimensions and user-selected lower tiers.
+    if (preferredQuality == 0) {
+      int bestEdge = qualityCandidates.stream().mapToInt(v -> Math.max(v.width(), v.height())).max().orElse(0);
+      int bestShort = qualityCandidates.stream().mapToInt(v -> Math.min(v.width(), v.height())).max().orElse(0);
+      for (String key : List.of("play_addr", "play_addr_h264", "play_addr_265")) {
+        JsonNode direct = video.path(key);
+        int width = direct.path("width").asInt(), height = direct.path("height").asInt();
+        int shortSide = Math.min(width, height);
+        if (shortSide <= 0 || shortSide < bestShort || Math.max(width, height) <= bestEdge) continue;
+        var url = pickUnmarkedUrl(direct.path("url_list"), true);
+        if (url.isEmpty()) continue;
+        bestShort = shortSide;
+        qualityCandidates.add(new VideoCandidate(height, width, -1, -1, -1, url.get()));
+      }
+    }
+    qualityCandidates.sort(
+        (a, b) -> {
+          int cmp =
+              Integer.compare(Math.max(b.height(), b.width()), Math.max(a.height(), a.width()));
+          if (cmp != 0) {
+            return cmp;
+          }
+          cmp = Integer.compare(b.fps(), a.fps());
+          if (cmp != 0) {
+            return cmp;
+          }
+          cmp = Integer.compare(b.bitRate(), a.bitRate());
+          if (cmp != 0) {
+            return cmp;
+          }
+          return Long.compare(b.dataSize(), a.dataSize());
+        });
+
+    if (!qualityCandidates.isEmpty() && preferredQuality != 0) {
+      int chosen = preferredQuality == 2 ? qualityCandidates.size() - 1 : qualityCandidates.size() / 2;
+      urls.add(qualityCandidates.get(chosen).url());
+    }
+    for (VideoCandidate candidate : qualityCandidates) {
+      urls.add(candidate.url());
+    }
+
+    appendUrlListCandidates(urls, aweme.path("video").path("play_addr").path("url_list"));
+    appendUrlListCandidates(urls, video.path("play_addr_h264").path("url_list"));
+    appendUrlListCandidates(urls, video.path("play_addr_265").path("url_list"));
+
+    playUris.add(aweme.path("video").path("play_addr").path("uri").asText("").trim());
+    playUris.add(aweme.path("video").path("play_addr_h264").path("uri").asText("").trim());
+    for (String playUri : playUris) {
+      appendPlayApiCandidates(urls, playUri);
+    }
+
+    return urls.stream().map(com.xposed.douyinhelper.util.UrlParser.INSTANCE::rewritePlayPath)
+        .filter(url -> !DouyinMediaUrls.hasWatermark(url)).distinct().toList();
+  }
+
+  private void appendPlayApiCandidates(LinkedHashSet<String> urls, String playUri) {
+    if (playUri == null || playUri.trim().isEmpty()) {
+      return;
+    }
+    urls.add(playApiUrl(playUri, "1080p"));
+    urls.add(playApiUrl(playUri, "720p"));
+    urls.add(playApiUrl(playUri, ""));
+  }
+
+  public static String playApiUrl(String videoId, String ratio) {
+    return "https://aweme.snssdk.com/aweme/v1/play/?video_id=" + quotePlus(videoId) + "&line=0"
+        + (ratio.isEmpty() ? "" : "&ratio=" + quotePlus(ratio));
+  }
+
+  private void appendUrlListCandidates(LinkedHashSet<String> urls, JsonNode urlList) {
+    if (!urlList.isArray() || urlList.isEmpty()) {
+      return;
+    }
+    for (int i = urlList.size() - 1; i >= 0; i--) {
+      String url = urlList.get(i).asText("").trim();
+      if (!url.isEmpty()) {
+        urls.add(url);
+      }
+    }
+  }
+
+  private Request.Builder requestBuilder(String url, String cookie) {
+    return requestBuilder(url, cookie, DEFAULT_REFERER);
+  }
+
+  private Request.Builder requestBuilder(String url, String cookie, String referer) {
+    Request.Builder builder = PAGE.newBuilder().url(url).tag(Object.class, callTag);
+    if (referer != null && !referer.isBlank() && !DEFAULT_REFERER.equals(referer)) {
+      builder.header("Referer", referer);
+    }
+
+    String normalizedCookie = normalizeCookie(cookie);
+    if (!normalizedCookie.trim().isEmpty() && shouldAttachCookie(url)) {
+      builder.header("Cookie", normalizedCookie);
+      String uifid = extractCookieValue(normalizedCookie, "UIFID");
+      if (uifid == null) {
+        uifid = extractCookieValue(normalizedCookie, "uifid");
+      }
+      if (uifid != null && !uifid.isEmpty()) {
+        builder.header("uifid", uifid);
+      }
+    }
+    return builder;
+  }
+
+  private String normalizeCookie(String cookie) {
+    if (cookie == null) {
+      return "";
+    }
+    return cookie.trim();
+  }
+
+  private String shortBody(String body) {
+    if (body == null || body.trim().isEmpty()) {
+      return "<empty>";
+    }
+    String compact = body.replaceAll("\\s+", " ").trim();
+    int limit = 180;
+    return compact.length() <= limit ? compact : compact.substring(0, limit) + "...";
+  }
+
+  private String decodeUrlValue(String value) {
+    if (value == null || value.trim().isEmpty()) {
+      return "";
+    }
+    try {
+      return URLDecoder.decode(value, StandardCharsets.UTF_8.name());
+    } catch (Exception ignored) {
+      return value;
+    }
+  }
+
+  private boolean parseHasMore(JsonNode hasMoreNode) {
+    if (hasMoreNode == null || hasMoreNode.isMissingNode() || hasMoreNode.isNull()) {
+      return false;
+    }
+    if (hasMoreNode.isBoolean()) {
+      return hasMoreNode.asBoolean();
+    }
+    if (hasMoreNode.isNumber()) {
+      return hasMoreNode.asInt(0) != 0;
+    }
+    String text = hasMoreNode.asText("").trim();
+    return "1".equals(text) || "true".equalsIgnoreCase(text);
+  }
+
+  private Optional<String> pickLastUrl(JsonNode urlList) {
+    if (!urlList.isArray() || urlList.isEmpty()) {
+      return Optional.empty();
+    }
+    for (int i = urlList.size() - 1; i >= 0; i--) {
+      String url = urlList.get(i).asText("").trim();
+      if (!url.isEmpty()) {
+        return Optional.of(url);
+      }
+    }
+    return Optional.empty();
+  }
+
+  private Optional<String> extractAwemeId(String text) {
+    if (text == null || text.trim().isEmpty()) {
+      return Optional.empty();
+    }
+    Matcher matcher = AWEME_ID_PATTERN.matcher(text);
+    if (matcher.find()) {
+      return Optional.ofNullable(matcher.group(1));
+    }
+    return Optional.empty();
+  }
+
+  private record ResolvedShareLink(String normalizedCookie, String resolvedUrl) {}
+
+  private record SingleAwemeContext(String awemeId, JsonNode aweme) {}
+
+  private record ImageAsset(String thumbnailUrl, String downloadUrl, MediaType mediaType) {}
+
+  private record ImageAssetCollection(
+      List<String> thumbnailUrls, List<String> downloadUrls, List<MediaType> mediaTypes) {
+    private static ImageAssetCollection from(List<ImageAsset> assets) {
+      if (assets == null || assets.isEmpty()) {
+        return new ImageAssetCollection(List.of(), List.of(), List.of());
+      }
+      List<String> thumbnails = new ArrayList<>(assets.size());
+      List<String> downloads = new ArrayList<>(assets.size());
+      List<MediaType> types = new ArrayList<>(assets.size());
+      for (ImageAsset asset : assets) {
+        if (asset == null) {
+          continue;
+        }
+        String downloadUrl = asset.downloadUrl() == null ? "" : asset.downloadUrl().trim();
+        if (downloadUrl.isEmpty()) {
+          continue;
+        }
+        String thumbnailUrl = asset.thumbnailUrl() == null ? "" : asset.thumbnailUrl().trim();
+        thumbnails.add(thumbnailUrl);
+        downloads.add(downloadUrl);
+        types.add(asset.mediaType() == null ? MediaType.IMAGE : asset.mediaType());
+      }
+      return new ImageAssetCollection(
+          Collections.unmodifiableList(thumbnails),
+          Collections.unmodifiableList(downloads),
+          Collections.unmodifiableList(types));
+    }
+  }
+
+  private record VideoCandidate(
+      int height, int width, int fps, int bitRate, long dataSize, String url) {}
+}

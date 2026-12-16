@@ -1,0 +1,13 @@
+<resources>
+  <string name="fusion_authors">Authors</string>
+  <string name="fusion_totals">%1$d downloads · %2$d authors · %3$s</string>
+  <string name="fusion_downloads">Downloads</string>
+  <string name="fusion_status">Download status</string>
+  <string name="fusion_running">Queued or downloading</string>
+  <string name="fusion_done">Completed</string>
+  <string name="fusion_failed">Failed</string>
+  <string name="fusion_media">Media type</string>
+  <string name="fusion_video">Videos</string>
+  <string name="fusion_image">Photos</string>
+  <string name="fusion_live">Live photos</string>
+</resources>

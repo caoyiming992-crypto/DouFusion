@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.DYDownloader" parent="Theme.Material3.DayNight.NoActionBar" />
+
+    <style name="ThemeOverlay.DYDownloader.Toolbar" parent="ThemeOverlay.Material3.Toolbar.Surface">
+        <item name="colorControlNormal">?attr/colorOnSurface</item>
+    </style>
+</resources>
