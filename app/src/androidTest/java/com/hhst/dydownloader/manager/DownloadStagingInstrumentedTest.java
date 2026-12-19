@@ -26,6 +26,7 @@ public class DownloadStagingInstrumentedTest {
     var staging = new DownloadStaging(context, key);
     Uri uncommitted = createMedia(context, key + "-orphan.jpg");
     Uri committed = createMedia(context, key + "-saved.jpg");
+    Uri recycled = createMedia(context, key + "-different.jpg");
     var item = new ResourceEntity(Platform.DOUYIN, 0L, 0, key, CardType.PHOTO, 1L, 1, true);
     item.downloadPath = committed.toString();
     item.sourceKey = key;
@@ -34,15 +35,19 @@ public class DownloadStagingInstrumentedTest {
       assertTrue(StorageReferenceUtils.exists(context, uncommitted.toString()));
       assertTrue(StorageReferenceUtils.exists(context, committed.toString()));
       assertTrue(dao.hasDownloadReference(committed.toString()));
-      staging.recordPublication(uncommitted.toString());
-      staging.recordPublication(committed.toString());
+      var timings = new DownloadTimings(new DownloadTask(item.toResourceItem()), 0L);
+      staging.recordPublication(uncommitted.toString(), key + "-orphan.jpg", timings);
+      staging.recordPublication(committed.toString(), key + "-saved.jpg", timings);
+      staging.recordPublication(recycled.toString(), key + "-previous.jpg", timings);
       DownloadStaging.prune(context, dao, Set.of(key));
       assertFalse(StorageReferenceUtils.exists(context, uncommitted.toString()));
+      assertTrue(StorageReferenceUtils.exists(context, recycled.toString()));
       assertTrue(StorageReferenceUtils.exists(context, committed.toString()));
     } finally {
       dao.deleteById(id);
       StorageReferenceUtils.delete(context, committed.toString());
       StorageReferenceUtils.delete(context, uncommitted.toString());
+      StorageReferenceUtils.delete(context, recycled.toString());
       staging.remove();
     }
   }

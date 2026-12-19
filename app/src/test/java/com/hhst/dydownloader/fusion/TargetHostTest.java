@@ -11,6 +11,11 @@ public final class TargetHostTest {
     assertFalse(TargetHost.matches(p, "40.8.0", 400601, true));
     assertFalse(TargetHost.matches(p, "40.6.0", 400601, false));
     assertFalse(TargetHost.matches(p + ".lite", "40.6.0", 400601, true));
+    assertTrue(TargetHost.matches(p, "41.6.0", 410601, true));
+    assertFalse(TargetHost.matches(p, "41.6.0", 400601, true));
+    assertFalse(TargetHost.matches(p, "40.6.0", 410601, true));
+    assertFalse(TargetHost.matches(p, "41.6.0", 410601, false));
+    assertFalse(TargetHost.matches(p + ".lite", "41.6.0", 410601, true));
     assertFalse(TargetHost.matches(p, null, 400601, true));
   }
 }

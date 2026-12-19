@@ -12,12 +12,27 @@ import java.io.IOException;
 public final class PlayableVideo {
   private PlayableVideo() {}
 
+  private static MediaCodecList cachedDecoders;
+
+  private static synchronized MediaCodecList decoders() {
+    if (cachedDecoders == null) cachedDecoders = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+    return cachedDecoders;
+  }
+
+  public static void prepareDecoders() {
+    try { decoders(); }
+    catch (RuntimeException unavailable) {
+      // Failure to warm a system service must not poison the process or the pending row.
+      // verify() still requires a functioning decoder.
+    }
+  }
+
   public record Dimensions(int width, int height) {}
 
   public static Dimensions verify(File file) throws IOException {
     MediaExtractor extractor = new MediaExtractor();
-    try {
-      extractor.setDataSource(file.getAbsolutePath());
+    try (var stream = new java.io.FileInputStream(file)) {
+      extractor.setDataSource(stream.getFD());
       return requireReadableVideo(extractor);
     } catch (RuntimeException error) {
       throw new IOException("系统无法读取视频编码", error);
@@ -52,12 +67,12 @@ public final class PlayableVideo {
     }
   }
 
-  private static Dimensions requireReadableVideo(MediaExtractor extractor) throws IOException {
+  static Dimensions requireReadableVideo(MediaExtractor extractor) throws IOException {
     for (int index = 0; index < extractor.getTrackCount(); index++) {
       MediaFormat track = extractor.getTrackFormat(index);
       String mime = track.getString(MediaFormat.KEY_MIME);
       if (mime == null || !mime.startsWith("video/")) continue;
-      if (new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(track) == null) continue;
+      if (decoders().findDecoderForFormat(track) == null) continue;
       extractor.selectTrack(index);
       try {
         if (extractor.getSampleSize() > 0 &&

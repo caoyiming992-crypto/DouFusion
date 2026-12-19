@@ -11,7 +11,10 @@ public class DownloadTask {
   private long enqueuedAt;
   private long clickedAtMs = -1;
   private long noticeAtMs;
+  private int noticeBucket;
   private String completedKind;
+  record Admission(long prepared, long scheduled, long persisted) {}
+  Admission admission;
   private long hostPrepareMs = -1;
   private long hostResolveMs = -1;
   private long hostIpcMs = -1;
@@ -48,14 +51,28 @@ public class DownloadTask {
       var item = resourceItem;
       resourceItem = new ResourceItem(item.platform(), item.id(), item.parentId(), item.imageResId(),
           item.text(), item.authorNickname(), item.type(), item.createTime(), item.childrenNum(),
-          item.isLeaf(), item.thumbnailUrl(), item.children(), item.sourceKey(), java.util.List.of(),
+          item.isLeaf(), com.hhst.dydownloader.util.StorageReferenceUtils.isRemoteReference(item.thumbnailUrl())
+              ? "" : item.thumbnailUrl(), item.children(), item.sourceKey(), java.util.List.of(),
           item.imagePost(), item.downloadPath(), item.storageDir(), item.authorSecUserId());
     }
     jobStopped = () -> false;
   }
 
-  public boolean progressNoticeDue(long nowMs) {
-    if (progress != 0 && (progress % 10 != 0 || nowMs - noticeAtMs < 500)) return false;
+  public static final long PROGRESS_INTERVAL_MS = 500;
+
+  public synchronized boolean progressNoticeDue(long nowMs) {
+    int sample = progress;
+    if (sample != 0 && (sample / 10 <= noticeBucket || nowMs - noticeAtMs < PROGRESS_INTERVAL_MS)) {
+      return false;
+    }
+    noticeBucket = sample / 10;
+    noticeAtMs = nowMs;
+    return true;
+  }
+
+  public synchronized boolean delayedProgressNoticeDue(long nowMs) {
+    if (nowMs - noticeAtMs < PROGRESS_INTERVAL_MS) return false;
+    noticeBucket = progress / 10;
     noticeAtMs = nowMs;
     return true;
   }
@@ -129,6 +146,15 @@ public class DownloadTask {
   }
 
   public String getResourceKey() {
+    // Persisted legacy IDs can differ. Reuse canonical IDs without allocating in queue scans.
+    if (resourceItem == null) return "";
+    String source = resourceItem.sourceKey();
+    String platform = resourceItem.platform().name();
+    int n = platform.length();
+    if (!source.isBlank() && taskId != null && taskId.length() == n + 1 + source.length()
+        && taskId.charAt(n) == ':' && taskId.startsWith(platform) && taskId.endsWith(source)) {
+      return taskId;
+    }
     return resourceItem.key();
   }
 
@@ -137,7 +163,7 @@ public class DownloadTask {
   }
 
   long getEnqueuedAt() { return enqueuedAt; }
-  void markEnqueued() { enqueuedAt = System.currentTimeMillis(); clickedAtMs = hostPrepareMs = hostResolveMs = hostIpcMs = -1; }
+  void markEnqueued() { admission = null; enqueuedAt = System.currentTimeMillis(); clickedAtMs = hostPrepareMs = hostResolveMs = hostIpcMs = -1; }
   long getHostPrepareMs() { return hostPrepareMs; }
   long getHostResolveMs() { return hostResolveMs; }
   long getHostIpcMs() { return hostIpcMs; }

@@ -14,12 +14,23 @@ public final class StoragePathUtils {
   private static final int MAX_FILE_NAME_LENGTH = 96;
   private static final Pattern TEMPLATE_FIELD = Pattern.compile("\\{(author|desc|date|id)\\}");
 
+  private static final Pattern UNSAFE_RUN =
+      Pattern.compile("[\\\\/:*?\"<>|\\p{Cs}\\p{Cntrl}\\s]+");
+  private static final Pattern UNDERSCORES = Pattern.compile("_+");
+  private static final Pattern EDGE_UNDERSCORES = Pattern.compile("^_+|_+$");
+
   private StoragePathUtils() {}
+
+  public static String albumBase(String baseName, int index) {
+    int position = index + 1;
+    return baseName + (position < 10 ? "_0" : "_") + position;
+  }
 
   public static String expandFileNameTemplate(
       String template, String author, String desc, String date, String id) {
     String value =
         template == null || template.isBlank() ? DEFAULT_FILE_NAME_TEMPLATE : template.trim();
+    if (DEFAULT_FILE_NAME_TEMPLATE.equals(value)) return normalizeSeparators(nullSafe(desc));
     Matcher matcher = TEMPLATE_FIELD.matcher(value);
     StringBuffer expanded = new StringBuffer();
     while (matcher.find()) {
@@ -32,7 +43,13 @@ public final class StoragePathUtils {
       matcher.appendReplacement(expanded, Matcher.quoteReplacement(nullSafe(replacement)));
     }
     matcher.appendTail(expanded);
-    return expanded.toString().replaceAll("_+", "_").replaceAll("^_+|_+$", "");
+    return normalizeSeparators(expanded.toString());
+  }
+
+  private static String normalizeSeparators(String value) {
+    if (value.indexOf('_') < 0) return value;
+    String body = value.contains("__") ? UNDERSCORES.matcher(value).replaceAll("_") : value;
+    return EDGE_UNDERSCORES.matcher(body).replaceAll("");
   }
 
   private static String nullSafe(String value) {
@@ -81,23 +98,20 @@ public final class StoragePathUtils {
   }
 
   private static String cleanName(String raw) {
-    String value = nullSafe(raw)
-        .replaceAll("[\\\\/:*?\"<>|]", " ")
-        // Valid surrogate pairs (emoji, supplementary characters) stay intact.
-        .replaceAll("\\p{Cs}", " ")
-        .replaceAll("\\p{Cntrl}", " ")
-        .replaceAll("\\s+", " ")
-        .trim();
-    while (value.startsWith(".")) value = value.substring(1).trim();
-    while (value.endsWith(".")) value = value.substring(0, value.length() - 1).trim();
-    return value;
+    // Use the same Unicode categories on Android as before. Runs of invalid
+    // characters previously became spaces before a separate whitespace pass.
+    String value = UNSAFE_RUN.matcher(nullSafe(raw)).replaceAll(" ");
+    int start = 0, end = value.length();
+    while (start < end && (value.charAt(start) == '.' || value.charAt(start) <= ' ')) start++;
+    while (start < end && (value.charAt(end - 1) == '.' || value.charAt(end - 1) <= ' ')) end--;
+    return value.substring(start, end);
   }
 
   public static String stableToken(String raw) {
     CRC32 crc32 = new CRC32();
     byte[] bytes = (raw == null ? "" : raw).getBytes(StandardCharsets.UTF_8);
     crc32.update(bytes, 0, bytes.length);
-    return String.format(java.util.Locale.ROOT, "%08x", crc32.getValue());
+    return java.util.HexFormat.of().toHexDigits((int) crc32.getValue());
   }
 
   public static String shortenWithHash(String value, int maxLength) {

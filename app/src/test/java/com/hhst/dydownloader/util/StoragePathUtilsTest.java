@@ -7,6 +7,36 @@ import java.nio.charset.StandardCharsets;
 import org.junit.Test;
 
 public class StoragePathUtilsTest {
+  @Test public void oneBasedAlbumIndexUsesLocaleIndependentMinimumWidth() {
+    for (int index : new int[]{0,1,8,9,10,98,99,100,999}) {
+      assertEquals(String.format(java.util.Locale.ROOT,"作品_%02d",index+1),
+          StoragePathUtils.albumBase("作品",index));
+    }
+  }
+
+  @Test public void namingKeepsTheExactTokenIncludingItsLeadingZeros() {
+    for (String value : new String[]{"", "题材😊", "001", "000", "969", "a\\b", "DOUYIN:709384"}) {
+      var checksum = new java.util.zip.CRC32();
+      checksum.update(value.getBytes(StandardCharsets.UTF_8));
+      assertEquals(String.format(java.util.Locale.ROOT,"%08x",checksum.getValue()),
+          StoragePathUtils.stableToken(value));
+    }
+  }
+
+  @Test public void terminalUnicodeSeparatorKeepsTheExistingTemplateBoundary() {
+    assertEquals("作品\u2028",
+        StoragePathUtils.expandFileNameTemplate(null, "", "作品___\u2028", "", ""));
+  }
+
+  @Test public void fastPathStillCollapsesRunsAndCleansBothEnds() {
+    String title = "___🦊__生活___{id}_1___";
+    assertEquals("🦊_生活_{id}_1", StoragePathUtils.expandFileNameTemplate(
+        " {desc} ", "作者", title, "", "99"));
+    assertEquals("风景🦊 景点 三", StoragePathUtils.sanitizeSegment(
+        ".. .风景🦊\u0001*/?: \t景点\udc00\u0007三..  ...", "bad"));
+    assertEquals("媒体", StoragePathUtils.sanitizeSegment(".. / ...\t.\ud800.", "媒体"));
+  }
+
   @Test
   public void normalizeRelativeDirHandlesMixedSeparatorsAndTraversalSegments() {
     assertEquals("Creator/Sub/bad name",

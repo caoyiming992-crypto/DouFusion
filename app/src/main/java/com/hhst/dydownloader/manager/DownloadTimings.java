@@ -17,6 +17,7 @@ import okhttp3.Response;
 final class DownloadTimings {
   private final long start = SystemClock.elapsedRealtime();
   private final long queueMs;
+  private final DownloadTask.Admission entry;
   private final long hostPrepareMs;
   private final long hostResolveMs;
   private final long hostIpcMs;
@@ -27,8 +28,20 @@ final class DownloadTimings {
   long committedAtMs;
   long finalNoticeMs;
   final LongAdder validateNanos = new LongAdder();
-  final LongAdder publishNanos = new LongAdder();
+  final LongAdder createNanos = new LongAdder();
+  final LongAdder writeNanos = new LongAdder();
+  final LongAdder releaseNanos = new LongAdder();
+  final LongAccumulator longestRelease = new LongAccumulator(Math::max, 0);
+  private final LongAccumulator longestHeaders = new LongAccumulator(Math::max, 0);
+  final LongAdder retainNanos = new LongAdder();
+  final LongAdder insertNanos = new LongAdder();
+  final LongAdder logLockNanos = new LongAdder();
+  final LongAdder logWriteNanos = new LongAdder();
+  final LongAdder openNanos = new LongAdder();
+  final LongAdder pendingWait = new LongAdder();
+  final LongAdder parallelProbeNanos = new LongAdder();
   final LongAdder motionNanos = new LongAdder();
+  private final LongAccumulator slowestDns = new LongAccumulator(Math::max, 0);
   private final LongAdder dnsNanos = new LongAdder();
   private final LongAdder tcpNanos = new LongAdder();
   private final LongAdder tlsNanos = new LongAdder();
@@ -44,11 +57,15 @@ final class DownloadTimings {
 
   DownloadTimings(DownloadTask task, long serviceMs) {
     this.serviceMs = serviceMs;
+    entry = task.admission;
+    task.admission = null;
     hostResolveMs = task.getHostResolveMs();
     hostIpcMs = task.getHostIpcMs();
     // A retried or restored task may have been created long before this attempt.
     hostPrepareMs = task.getHostPrepareMs();
-    queueMs = Math.max(0, System.currentTimeMillis() - task.getEnqueuedAt());
+    queueMs = hostPrepareMs >= 0 && task.getClickedAtMs() > 0
+        ? Math.max(0, start - task.getClickedAtMs() - hostPrepareMs)
+        : Math.max(0, System.currentTimeMillis() - task.getEnqueuedAt());
   }
 
   void observe(HttpDownloader.Stage stage) {
@@ -70,7 +87,9 @@ final class DownloadTimings {
 
       @Override public void dnsStart(Call call, String domain) { dns = System.nanoTime(); }
       @Override public void dnsEnd(Call call, String domain, java.util.List<java.net.InetAddress> addresses) {
-        dnsNanos.add(System.nanoTime() - dns);
+        long elapsed = System.nanoTime() - dns;
+        dnsNanos.add(elapsed);
+        slowestDns.accumulate(elapsed);
       }
       @Override public void connectStart(Call call, java.net.InetSocketAddress address, java.net.Proxy proxy) {
         connect = System.nanoTime();
@@ -93,7 +112,11 @@ final class DownloadTimings {
         requests.increment();
       }
       @Override public void responseHeadersEnd(Call call, Response response) {
-        if (sent != 0) headersNanos.add(System.nanoTime() - sent);
+        if (sent != 0) {
+          long elapsed = System.nanoTime() - sent;
+          headersNanos.add(elapsed);
+          longestHeaders.accumulate(elapsed);
+        }
       }
       @Override public void responseBodyStart(Call call) { responseBody = System.nanoTime(); }
       @Override public void responseBodyEnd(Call call, long bytes) {
@@ -123,8 +146,17 @@ final class DownloadTimings {
     }
     sample.append(" · 排队 ").append(queueMs).append(" ms")
         .append(" · 执行 ").append(total).append(" ms");
+    if (entry != null && hostPrepareMs >= 0 && task.getClickedAtMs() > 0) {
+      sample.append("\n接入准备 ").append(entry.prepared() - task.getClickedAtMs() - hostPrepareMs)
+          .append(" ms · 申请调度 ").append(entry.scheduled() - entry.prepared())
+          .append(" ms · 队列落库 ").append(entry.persisted() - entry.scheduled())
+          .append(" ms · 落库至执行 ").append(start - entry.persisted()).append(" ms");
+    }
     if (request != Long.MAX_VALUE) {
       sample.append("\n请求前 ").append(request).append(" ms");
+      if (hostPrepareMs >= 0 && task.getClickedAtMs() > 0) {
+        sample.append(" · 点击至首次请求 ").append(start - task.getClickedAtMs() + request).append(" ms");
+      }
       if (response != Long.MAX_VALUE) {
         sample.append(" · 首个响应 ").append(response - request).append(" ms");
       }
@@ -134,12 +166,26 @@ final class DownloadTimings {
     sample.append("\n后台启动到进入队列 ").append(serviceMs).append(" ms")
         .append(" · 应用解析 ").append(resolveMs).append(" ms")
         .append("\nHTTP ").append(requests.sum()).append(" 次 · 新建连接 ").append(connections.sum())
-        .append(" 次 · DNS ").append(ms(dnsNanos)).append(" ms · TCP ").append(ms(tcpNanos))
+        .append(" 次 · DNS 累计 ").append(ms(dnsNanos))
+        .append(" ms · 单次最慢 ").append(TimeUnit.NANOSECONDS.toMillis(slowestDns.get())).append(" ms · TCP ").append(ms(tcpNanos))
         .append(" ms · TLS ").append(ms(tlsNanos)).append(" ms")
         .append("\n响应头 ").append(ms(headersNanos)).append(" ms · 读取响应体 ")
         .append(ms(bodyNanos)).append(" ms / ").append(bodyBytes.sum()).append(" 字节")
         .append("\n媒体校验 ").append(ms(validateNanos)).append(" ms · 写入发布 ")
-        .append(ms(publishNanos)).append(" ms · 实况封装 ").append(ms(motionNanos)).append(" ms")
+        .append(TimeUnit.NANOSECONDS.toMillis(createNanos.sum() + writeNanos.sum()
+            + releaseNanos.sum() + retainNanos.sum())).append(" ms · 实况封装 ").append(ms(motionNanos)).append(" ms")
+        .append("\n文件累计 · 创建及登记 ").append(ms(createNanos))
+        .append(" ms · 写入含封装 ").append(ms(writeNanos))
+        .append(" ms · 系统发布 ").append(ms(releaseNanos))
+        .append(" ms · 保留副本 ").append(ms(retainNanos)).append(" ms")
+        .append("\n其中 · 相册创建 ").append(ms(insertNanos))
+        .append(" ms · 日志等锁 ").append(logLockNanos.sum() / 1000)
+        .append(" µs · 日志追加 ").append(logWriteNanos.sum() / 1000)
+        .append(" µs · 打开输出 ").append(ms(openNanos)).append(" ms")
+        .append("\n并行校验（含等数据） ").append(ms(parallelProbeNanos))
+        .append(" ms · 等待副本写入 ").append(ms(pendingWait)).append(" ms")
+        .append("\n单次最长 · 发出至响应头 ").append(TimeUnit.NANOSECONDS.toMillis(longestHeaders.get()))
+        .append(" ms · 相册发布 ").append(TimeUnit.NANOSECONDS.toMillis(longestRelease.get())).append(" ms")
         .append("\n数据库 ").append(databaseMs).append(" ms · 首尾通知等待 ")
         .append(initialNoticeMs + finalNoticeMs).append(" ms");
     BridgeSettings.prefs(context).edit()

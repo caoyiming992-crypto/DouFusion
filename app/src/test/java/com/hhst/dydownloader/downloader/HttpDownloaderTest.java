@@ -18,6 +18,102 @@ import okhttp3.ResponseBody;
 import org.junit.Test;
 
 public class HttpDownloaderTest {
+  private static final class Mirror implements HttpDownloader.ProgressCallback {
+    final java.util.List<File> staged = new java.util.ArrayList<>();
+    @Override public void onProgress(int progress, long received, long total) {}
+    @Override public void onStaged(File file) {
+      assertFalse(new File(file + ".part").exists());
+      assertFalse(new File(file + ".resume").exists());
+      org.junit.Assert.assertTrue(file.isFile());
+      staged.add(file);
+    }
+  }
+
+  @Test public void offerOnlyClosedCompleteStagingFilesToTheAlbumWriter() throws Exception {
+    var data = new AtomicReference<>(jpegBytes());
+    var client = new OkHttpClient.Builder().addInterceptor(chain ->
+        response(chain.request(), 200, "image/jpeg", data.get(), null)).build();
+    var fetcher = new HttpDownloader(client, null);
+    var mirror = new Mirror();
+    File file = File.createTempFile("verified-mirror", ".jpg");
+    try {
+      fetcher.downloadResumable("https://example.com/still.jpg", file, mirror,
+          HttpDownloader.ExpectedContent.IMAGE);
+      assertEquals(java.util.List.of(file), mirror.staged);
+      data.set(new byte[]{0, 1, 2, 3});
+      try {
+        fetcher.downloadResumable("https://example.com/still.jpg", file, mirror,
+            HttpDownloader.ExpectedContent.IMAGE);
+        fail("Bad response must never reach the album");
+      } catch (IOException rejected) {
+        assertEquals(java.util.List.of(file), mirror.staged);
+        org.junit.Assert.assertArrayEquals(jpegBytes(), Files.readAllBytes(file.toPath()));
+      }
+    } finally { Files.deleteIfExists(file.toPath()); }
+  }
+
+  @Test public void eachBufferBoundaryPreservesExactBytesAndDigestWithoutAndroidProbes() throws Exception {
+    var data = new AtomicReference<byte[]>();
+    var client = new OkHttpClient.Builder().addInterceptor(chain ->
+        response(chain.request(), 200, "image/jpeg", data.get(), null)).build();
+    var d = new HttpDownloader(client, null);
+    File output = File.createTempFile("download-bounds", ".jpg");
+    try {
+      for (int length : new int[]{96, 97, 8191, 8192, 8193, 32767, 32768, 32769,
+          32768 + 96, 65535, 65537, 524288, 524289, 4194321}) {
+        var bytes = new byte[length];
+        new java.util.Random(length).nextBytes(bytes);
+        System.arraycopy(jpegBytes(),0,bytes,0,jpegBytes().length);
+        data.set(bytes);
+        d.downloadResumable("https://example.com/archive.jpg", output, null,
+            HttpDownloader.ExpectedContent.IMAGE);
+        org.junit.Assert.assertArrayEquals(bytes, Files.readAllBytes(output.toPath()));
+        if (length <= 524288) {
+          assertEquals(java.util.HexFormat.of().formatHex(
+              java.security.MessageDigest.getInstance("SHA-256").digest(bytes)), d.takeFingerprint(output));
+        }
+      }
+    } finally { Files.deleteIfExists(output.toPath()); }
+  }
+
+  @Test public void refusesUnsupportedVideoConfigAtUnalignedOffset() throws Exception {
+    byte[] media = new byte[20001];
+    var header = java.nio.ByteBuffer.wrap(media);
+    header.putInt(24).putInt(0x66747970).putInt(0x69736f6d);
+    header.position(8190);
+    header.putInt(18).putInt(0x62763243).put((byte)1);
+    var client = new OkHttpClient.Builder().addInterceptor(chain ->
+        response(chain.request(), 200, "video/mp4", media, null)).build();
+    var d = new HttpDownloader(client,null);
+    var directory=Files.createTempDirectory("dfp-config");
+    try {
+      var rejected = org.junit.Assert.assertThrows(IOException.class,
+          () -> d.downloadResumable("https://example.com/video.mp4",
+              directory.resolve("movie.mp4").toFile(), null, HttpDownloader.ExpectedContent.PLAYABLE_VIDEO));
+      org.junit.Assert.assertTrue(rejected.getMessage().contains("BVC2"));
+      assertEquals(0, directory.toFile().list().length);
+    } finally {
+      for (File child : directory.toFile().listFiles()) child.delete();
+      Files.delete(directory);
+    }
+  }
+
+  @Test public void fingerprintMatchesSavedBytesAndIsConsumedOnce() throws Exception {
+    var bytes = java.util.Arrays.copyOf(jpegBytes(), 131073);
+    bytes[bytes.length - 1] = 9;
+    var client = new OkHttpClient.Builder()
+        .addInterceptor(chain -> response(chain.request(), 200, "image/jpeg", bytes, null)).build();
+    var downloader = new HttpDownloader(client, null);
+    File output = File.createTempFile("dfp-image", ".jpg");
+    try {
+      downloader.downloadResumable("https://example.com/image.jpg",output,null,HttpDownloader.ExpectedContent.IMAGE);
+      org.junit.Assert.assertArrayEquals(bytes, Files.readAllBytes(output.toPath()));
+      assertEquals(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)),
+          downloader.takeFingerprint(output));
+      assertNull(downloader.takeFingerprint(output));
+    } finally { Files.deleteIfExists(output.toPath()); }
+  }
+
 
   @Test public void stopsReadingBogusBinaryBeforeDownloadingTheBody() throws Exception {
     var read = new java.util.concurrent.atomic.AtomicLong();
@@ -49,6 +145,88 @@ public class HttpDownloaderTest {
     } finally {
       for (File entry : directory.listFiles()) entry.delete();
       directory.delete();
+    }
+  }
+
+  @Test public void oneTimeoutGuardForAnActiveStreamAndNoWorkInBetweenReads() throws Exception {
+    var clock = new java.util.concurrent.atomic.AtomicLong(1);
+    var fired = new java.util.concurrent.atomic.AtomicInteger();
+    var t = new MediaReadTimeout.Watch(100, fired::incrementAndGet, clock::get);
+    t.beginRead();
+    clock.set(96);
+    t.endRead();
+    clock.set(200);
+    assertEquals(100, t.review());
+    t.beginRead();
+    clock.set(299);
+    assertEquals(1, t.review());
+    clock.set(300);
+    assertEquals(0, t.review());
+    assertEquals(1, fired.get());
+    t.endRead();
+    t.close();
+    assertEquals(0, t.review());
+    assertEquals(1, fired.get());
+  }
+
+  @Test public void socketGuardSkipsMultiplexedConnectionsAndMismatchedOrExplicitTimeouts() {
+    var t = new okio.ForwardingTimeout(new okio.AsyncTimeout());
+    t.timeout(5, java.util.concurrent.TimeUnit.SECONDS);
+    assertEquals(5_000_000_000L, MediaReadTimeout.duration(Protocol.HTTP_1_1, 5000, t));
+    assertEquals(0, MediaReadTimeout.duration(Protocol.HTTP_1_1, 0, t));
+    assertEquals(0, MediaReadTimeout.duration(Protocol.HTTP_1_1, 6000, t));
+    assertEquals(0, MediaReadTimeout.duration(Protocol.HTTP_2, 5000, t));
+    t.deadline(6, java.util.concurrent.TimeUnit.SECONDS);
+    assertEquals(0, MediaReadTimeout.duration(Protocol.HTTP_1_1, 5000, t));
+    t.clearDeadline();
+    assertEquals(0, MediaReadTimeout.duration(Protocol.HTTP_1_1, 5000,
+        new okio.Timeout().timeout(5000, java.util.concurrent.TimeUnit.MILLISECONDS)));
+  }
+
+  @Test public void resumesAtTheLastReceivedByteEvenInsideABlock() throws Exception {
+    int cut = 524289;
+    byte[] data = new byte[cut + 10013];
+    new java.util.Random(17).nextBytes(data);
+    System.arraycopy(jpegBytes(), 0, data, 0, jpegBytes().length);
+    var at = new java.util.concurrent.atomic.AtomicInteger();
+    var body = okio.Okio.buffer(new okio.Source() {
+      @Override public long read(okio.Buffer sink, long count) throws IOException {
+        int n = (int) Math.min(count, cut - at.get());
+        if (n == 0) throw new java.io.EOFException("truncated within a block");
+        sink.write(data, at.getAndAdd(n), n);
+        return n;
+      }
+      @Override public okio.Timeout timeout() { return okio.Timeout.NONE; }
+      @Override public void close() {}
+    });
+    var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+      var request = chain.request();
+      if (request.header("Range") == null) {
+        return response(request, 200, "image/jpeg", data, null).newBuilder()
+            .header("Accept-Ranges", "bytes").header("ETag", "\"exact\"")
+            .body(ResponseBody.create(body, null, data.length)).build();
+      }
+      assertEquals("bytes=" + cut + "-", request.header("Range"));
+      assertEquals("\"exact\"", request.header("If-Range"));
+      return response(request, 206, "image/jpeg",
+          java.util.Arrays.copyOfRange(data, cut, data.length), null).newBuilder()
+          .header("ETag", "\"exact\"")
+          .header("Content-Range", "bytes " + cut + "-" + (data.length - 1) + "/" + data.length)
+          .build();
+    }).build();
+    var dir = Files.createTempDirectory("broken-socket");
+    try {
+      var file = dir.resolve("still.jpg").toFile();
+      var downloader = new HttpDownloader(client, null);
+      var mirror = new Mirror();
+      downloader.downloadResumable("https://example.com/still.jpg", file, mirror,
+          HttpDownloader.ExpectedContent.IMAGE);
+      assertEquals(java.util.List.of(file), mirror.staged);
+      org.junit.Assert.assertArrayEquals(data, Files.readAllBytes(file.toPath()));
+      assertNull(downloader.takeFingerprint(file));
+    } finally {
+      for (File child : dir.toFile().listFiles()) child.delete();
+      Files.delete(dir);
     }
   }
 

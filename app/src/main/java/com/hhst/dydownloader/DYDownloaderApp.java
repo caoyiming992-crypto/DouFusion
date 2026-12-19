@@ -47,7 +47,7 @@ public class DYDownloaderApp extends Application {
         new ActivityLifecycleCallbacks() {
           @Override
           public void onActivityPreCreated(@NonNull Activity activity, Bundle savedInstanceState) {
-            if (activity instanceof MediaLibraryActivity) return;
+            if (activity instanceof MediaLibraryActivity || activity instanceof com.hhst.dydownloader.fusion.BridgeRecovery) return;
             ensurePicasso();
           }
 

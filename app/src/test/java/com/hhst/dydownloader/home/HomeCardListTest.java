@@ -1,6 +1,7 @@
 package com.hhst.dydownloader.home;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.hhst.dydownloader.manager.DownloadTask;
@@ -47,6 +48,23 @@ public class HomeCardListTest {
     task.setStatus(DownloadTask.Status.QUEUED);
     assertEquals("", HomeCard.fromTask(task).error());
     assertEquals(1, HomeCardList.build(List.of(), List.of(HomeCard.fromTask(task)), "Creator", null, ORDER).size());
+  }
+
+  @Test public void selectionTracksTheShownAttemptAndSavedRevision() {
+    var saved = item("same", "saved", CardType.VIDEO, 1);
+    var task = new DownloadTask("legacy-id", saved, 100);
+    task.setStatus(DownloadTask.Status.DOWNLOADING);
+    task.setRetries(2);
+    var card = HomeCard.fromTask(task);
+    assertEquals("legacy-id", card.taskKey());
+    assertEquals(2, card.retries());
+    task.setProgress(70);
+    assertTrue(card.sameSelectionAs(HomeCard.fromTask(task)));
+    task.setRetries(3);
+    assertFalse(card.sameSelectionAs(HomeCard.fromTask(task)));
+    assertFalse(card.sameSelectionAs(HomeCard.done(saved)));
+    assertFalse(HomeCard.done(saved).sameSelectionAs(
+        HomeCard.done(item("same", "saved", CardType.VIDEO, 2))));
   }
 
   @Test public void largeHistorySearchAndQueueKeepOneCardPerWork() {

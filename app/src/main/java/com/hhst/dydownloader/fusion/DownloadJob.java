@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class DownloadJob extends JobService {
   private static final int ID = 46001;
   private static final ThreadPoolExecutor WORKER =
-      new ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+      new ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
   static { WORKER.allowCoreThreadTimeOut(true); }
   private static AtomicBoolean activeDrain;
   private final Handler main = new Handler(Looper.getMainLooper());
@@ -30,11 +30,17 @@ public final class DownloadJob extends JobService {
   public static boolean schedule(Context context) {
     JobScheduler scheduler = context.getSystemService(JobScheduler.class);
     JobInfo job = new JobInfo.Builder(ID, new ComponentName(context, DownloadJob.class))
+        .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
         .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
         .setPersisted(true)
         .build();
     JobWorkItem wake = new JobWorkItem.Builder().setExtras(PersistableBundle.EMPTY).build();
-    return scheduler.enqueue(job, wake) == JobScheduler.RESULT_SUCCESS;
+    try {
+      return scheduler.enqueue(job, wake) == JobScheduler.RESULT_SUCCESS;
+    } catch (IllegalStateException | SecurityException unavailable) {
+      android.util.Log.w("DFPDownloadJob", "Wake rejected: " + unavailable.getClass().getSimpleName());
+      return false;
+    }
   }
 
   static void cancelIfIdle(Context context) {
@@ -45,27 +51,36 @@ public final class DownloadJob extends JobService {
   }
 
   public static void prepare(Context context) {
+    prepare(context, DownloadQueue::init);
+  }
+
+  public static void prepareLibrary(Context context) {
+    prepare(context, DownloadQueue::initActive);
+  }
+
+  private static void prepare(Context context, java.util.function.Consumer<Context> restore) {
     Context app = context.getApplicationContext();
     execute(() -> {
       try {
-        DownloadQueue.init(app);
+        restore.accept(app);
       } catch (RuntimeException failed) {
-        android.util.Log.e("DFPDownloadJob", "Could not prepare the download queue", failed);
+        android.util.Log.e("DFPDownloadJob", "Could not prepare the download queue" + " / " + failed.getClass().getSimpleName());
       }
     });
   }
 
-  static void execute(Runnable work) { WORKER.execute(work); }
+  public static void execute(Runnable work) { WORKER.execute(work); }
 
-  static void drain(AtomicBoolean stop, long startedAt) {
+  static boolean drain(AtomicBoolean stop, long startedAt) {
     synchronized (DownloadJob.class) {
-      if (stop.get()) return;
+      if (stop.get()) return false;
       activeDrain = stop;
     }
     try {
-      DownloadManager.getInstance().runScheduled(stop,
+      boolean drained = DownloadManager.getInstance().runScheduled(stop,
           android.os.SystemClock.elapsedRealtime() - startedAt);
       DownloadQueue.flush();
+      return drained;
     } finally {
       synchronized (DownloadJob.class) { activeDrain = null; }
     }
@@ -86,13 +101,16 @@ public final class DownloadJob extends JobService {
         while (!stop.get()) {
           JobWorkItem wake = params.dequeueWork();
           if (wake == null) return; // JobScheduler finishes after the final work item.
-          drain(stop, startedAt);
+          if (!drain(stop, startedAt)) {
+            main.post(() -> { if (!stop.get()) jobFinished(params, true); });
+            return;
+          }
           if (stop.get()) return;
           params.completeWork(wake);
         }
       } catch (RuntimeException failure) {
         if (stop.get()) return;
-        android.util.Log.e("DFPDownloadJob", "Queue worker failed", failure);
+        android.util.Log.e("DFPDownloadJob", "Queue worker failed" + " / " + failure.getClass().getSimpleName());
         main.post(() -> { if (!stop.get()) jobFinished(params, true); });
       }
     });

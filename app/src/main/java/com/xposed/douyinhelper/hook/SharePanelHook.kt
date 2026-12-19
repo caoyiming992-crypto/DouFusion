@@ -23,11 +23,11 @@ class SharePanelHook {
     private var primary = false
     private var alternate = false
     private var native = false
-    val installed get() = primary && alternate && native
+    val installed get() = primary && (HookBridge.modernHost || alternate) && native
 
     fun install(loader: ClassLoader): Int {
         if (!primary) primary = runCatching { installShareDialog(loader) }.getOrDefault(false)
-        if (!alternate) alternate = runCatching { installShareBuilder(loader) }.getOrDefault(false)
+        if (!HookBridge.modernHost && !alternate) alternate = runCatching { installShareBuilder(loader) }.getOrDefault(false)
         if (!native) native = installNativeDownloadRow(loader)
         return (if (primary || alternate) 1 else 0) or (if (native) 4 else 0)
     }
@@ -35,6 +35,30 @@ class SharePanelHook {
     private fun installShareDialog(loader: ClassLoader): Boolean {
         val type = Class.forName(
             "com.ss.android.ugc.aweme.im.share.aweme.only.sharepanel.ui.SharePanelDialog", false, loader)
+        if (HookBridge.modernHost) {
+            if (!Dialog::class.java.isAssignableFrom(type)) return false
+            val entry = listOf("onStart", "onAttachedToWindow", "show", "onCreate").firstNotNullOfOrNull { name ->
+                type.declaredMethods.singleOrNull { method ->
+                    method.name == name && method.returnType == Void.TYPE &&
+                        !java.lang.reflect.Modifier.isStatic(method.modifiers) &&
+                        (if (name == "onCreate") method.parameterTypes.contentEquals(arrayOf(android.os.Bundle::class.java))
+                         else method.parameterTypes.isEmpty())
+                }
+            } ?: return false
+            XposedBridge.hookMethod(entry, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (param.hasThrowable() || Looper.myLooper() != Looper.getMainLooper()) return
+                    runCatching {
+                        val dialog = param.thisObject as? Dialog ?: return
+                        val surface = dialog.window?.decorView ?: return
+                        panelPosts.remove(surface)
+                        surface.findViewWithTag<View>(BUTTON_TAG)?.visibility = View.GONE
+                        Host416.post(dialog)?.let { mountOnShow(dialog, it) }
+                    }
+                }
+            })
+            return true
+        }
         val bindLayout = type.getDeclaredMethod("LLIIJI")
         val packageField = hostClass(loader, "0xJw").getDeclaredField("LIZIZ")
             .apply { isAccessible = true }
@@ -95,11 +119,11 @@ class SharePanelHook {
         val existing = surface.findViewWithTag<View>(BUTTON_TAG)
         if (existing != null) {
             existing.visibility = if (HookBridge.share) View.VISIBLE else View.GONE
-            existing.setOnClickListener { HookBridge.submit(false) { quality -> HostModels.post(post, quality) } }
+            existing.setOnClickListener { HookBridge.submit(false, it) { quality -> HostModels.post(post, quality) } }
             return
         }
         if (!HookBridge.share) return
-        val title = surface.findViewById<TextView>(0x7f0aa9f7)
+        val title = (if (HookBridge.modernHost) null else surface.findViewById<TextView>(0x7f0aa9f7))
             ?.takeIf { it.text?.toString()?.trim() in shareTitles }
             ?: visibleLabels(surface).filter { it.text?.toString()?.trim() in shareTitles }.singleOrNull()
             ?: return
@@ -127,7 +151,7 @@ class SharePanelHook {
             val ripple = TypedValue()
             if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
                 && ripple.resourceId != 0) setBackgroundResource(ripple.resourceId)
-            setOnClickListener { HookBridge.submit(false) { quality -> HostModels.post(post, quality) } }
+            setOnClickListener { HookBridge.submit(false, it) { quality -> HostModels.post(post, quality) } }
         }
         header.addView(save, FrameLayout.LayoutParams(-2, height, Gravity.TOP or Gravity.END).apply {
             marginEnd = endSpace
@@ -178,7 +202,13 @@ class SharePanelHook {
     private fun installNativeDownloadRow(loader: ClassLoader): Boolean = runCatching {
         val type = Class.forName(
             "com.ss.android.ugc.aweme.feed.long_press_panel.modules.business.homepage.LppDownloadModule", false, loader)
-        val factory = type.getDeclaredMethod("LJJIFFI", Context::class.java, ViewGroup::class.java)
+        val factory = if (HookBridge.modernHost) {
+            type.declaredMethods.singleOrNull {
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) && !it.isBridge &&
+                    it.parameterTypes.contentEquals(arrayOf(Context::class.java, ViewGroup::class.java)) &&
+                    View::class.java.isAssignableFrom(it.returnType)
+            } ?: return false
+        } else type.getDeclaredMethod("LJJIFFI", Context::class.java, ViewGroup::class.java)
         if (!View::class.java.isAssignableFrom(factory.returnType)) return false
         XposedBridge.hookMethod(factory, object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
@@ -187,7 +217,9 @@ class SharePanelHook {
                     val row = param.result as? View ?: return
                     val module = param.thisObject ?: return
                     HookBridge.refresh()
-                    val selected = HostModels.value(module, "LJIIJJI")?.takeIf(HostModels::isPost) ?: return
+                    fun current(owner: Any?) = if (HookBridge.modernHost) Host416.post(owner)
+                        else HostModels.value(owner, "LJIIJJI")
+                    val selected = current(module)?.takeIf(HostModels::isPost) ?: return
                     val id = HostModels.stablePostId(selected)
                     if (id.isBlank()) return
                     val holder = WeakReference(module)
@@ -197,7 +229,7 @@ class SharePanelHook {
                             if (!row.isAttachedToWindow || !row.isShown || parent.orientation != LinearLayout.VERTICAL)
                                 return@runCatching
                             val source = {
-                                HostModels.value(holder.get(), "LJIIJJI")?.takeIf {
+                                current(holder.get())?.takeIf {
                                     HostModels.isPost(it) && HostModels.stablePostId(it) == id
                                 }
                             }
@@ -272,7 +304,7 @@ class SharePanelHook {
 
     private fun bindSaveClick(view: View, candidate: () -> Any?) {
         view.setOnClickListener {
-            HookBridge.submit(false) { quality -> candidate()?.let { HostModels.post(it, quality) } }
+            HookBridge.submit(false, it) { quality -> candidate()?.let { HostModels.post(it, quality) } }
         }
     }
 

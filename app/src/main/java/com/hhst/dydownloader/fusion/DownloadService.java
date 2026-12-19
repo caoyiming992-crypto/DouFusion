@@ -23,7 +23,7 @@ public final class DownloadService extends Service {
   public static void startFromApp(Context context) {
     try {
       context.startForegroundService(new Intent(context, DownloadService.class));
-    } catch (IllegalStateException denied) {
+    } catch (IllegalStateException | SecurityException denied) {
       reportDeferred(context);
       // JobScheduler already has the durable wake if the app lost foreground access.
     }
@@ -50,7 +50,7 @@ public final class DownloadService extends Service {
         .setContentIntent(open).setOngoing(true).build();
     try {
       startForeground(NOTIFICATION, status, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-    } catch (IllegalStateException denied) {
+    } catch (IllegalStateException | SecurityException denied) {
       reportDeferred(this);
       stopSelfResult(startId);
       return START_NOT_STICKY;
@@ -61,7 +61,7 @@ public final class DownloadService extends Service {
         DownloadJob.drain(stopped, startedAt);
         if (!stopped.get()) DownloadJob.cancelIfIdle(this);
       } catch (RuntimeException error) {
-        android.util.Log.e("DFPDownloadJob", "Foreground queue worker failed", error);
+        android.util.Log.e("DFPDownloadJob", "Foreground queue worker failed" + " / " + error.getClass().getSimpleName());
       } finally {
         stopSelfResult(startId);
       }

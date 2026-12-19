@@ -16,6 +16,15 @@ public final class BridgeWake extends BroadcastReceiver {
   static final int READY = 1;
   static final int DENIED = 2;
 
+  static ResultReceiver readReply(Intent intent) {
+    try {
+      return intent.getParcelableExtra("reply", ResultReceiver.class);
+    } catch (android.os.BadParcelableException incompatible) {
+      android.util.Log.w("DFPBridge", "Incompatible callback; restart the host after upgrading");
+      return null;
+    }
+  }
+
   @Override public void onReceive(Context context, Intent intent) {
     boolean connect = CONNECT.equals(intent.getAction());
     if (!connect && !"org.doufusion.personal.RENEW_BRIDGE".equals(intent.getAction())) return;
@@ -26,7 +35,7 @@ public final class BridgeWake extends BroadcastReceiver {
     try {
       var host = BridgeSettings.host(context);
       if (host.applicationInfo == null || host.applicationInfo.uid != getSentFromUid()) return;
-      var reply = intent.getParcelableExtra("reply", ResultReceiver.class);
+      var reply = readReply(intent);
       if (reply == null) return;
       if (!connect) {
         reply.send(BridgeSettings.renewEnrolled(context, host) ? READY : DENIED, null);
@@ -42,7 +51,7 @@ public final class BridgeWake extends BroadcastReceiver {
             pending.finish();
           }
         };
-        main.postDelayed(finish, 4_000);
+        main.postDelayed(finish, 8_000);
         var response = new Bundle();
         response.putBinder("endpoint", BridgeConnection.endpoint(context.getApplicationContext(), finish));
         reply.send(READY, response);

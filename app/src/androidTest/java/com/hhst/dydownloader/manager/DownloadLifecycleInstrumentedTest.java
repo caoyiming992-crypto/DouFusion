@@ -1,7 +1,6 @@
 package com.hhst.dydownloader.manager;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -10,7 +9,7 @@ import com.hhst.dydownloader.model.CardType;
 import com.hhst.dydownloader.model.ResourceItem;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -25,20 +24,20 @@ public class DownloadLifecycleInstrumentedTest {
     ResourceItem item = new ResourceItem(
         null, null, 0L, CardType.VIDEO.getIconResId(), "Lifecycle test", "", CardType.VIDEO,
         System.currentTimeMillis(), 0, true, "", null, "", List.of(), false, "", "");
-    CountDownLatch processed = new CountDownLatch(1);
+    var processed = new ArrayBlockingQueue<String>(1);
     DownloadQueue.Listener listener = tasks -> {
       for (DownloadTask task : tasks) {
         if (task.getResourceKey().equals(item.key())
-            && task.getStatus() == DownloadTask.Status.FAILED
-            && task.getError().contains("No downloadable URLs")) {
-          processed.countDown();
+            && task.getStatus() == DownloadTask.Status.FAILED) {
+          processed.offer(String.valueOf(task.getError()));
         }
       }
     };
     try (ActivityScenario<MainActivity> reopened = ActivityScenario.launch(MainActivity.class)) {
       DownloadQueue.addListener(listener);
       reopened.onActivity(activity -> assertEquals(1, DownloadQueue.addAll(List.of(item))));
-      assertTrue("The reopened queue must run the task", processed.await(10, TimeUnit.SECONDS));
+      assertEquals("The reopened queue must reject the unidentifiable task",
+          "IOException: 缺少可核对的作品标识", processed.poll(10, TimeUnit.SECONDS));
     } finally {
       DownloadQueue.removeListener(listener);
       DownloadQueue.removeTasksByExactResourceKeys(Set.of(item.key()));

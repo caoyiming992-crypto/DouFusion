@@ -60,10 +60,43 @@ public final class OriginalStore {
       throw new Rejected("无法创建应用内原件目录");
   }
 
-  private synchronized void publish(File source, String ref, boolean video, long epoch) throws IOException {
-    // A deletion may race the post-commit write. Only consult Room when an explicit deletion intervened.
+  private void checkEpoch(String ref, long epoch) throws Rejected {
     if (epoch < clearedAt || (epoch != generation && !stillReferenced.test(ref)))
       throw new Rejected("应用内副本已清理");
+  }
+
+  // A confirmed commit may outlive a failed rebind. Park the exact staged inode
+  // in the existing archive before cleanup, scoped to this receipt and URI.
+  private File parkedFile(File job, String ref, boolean video) {
+    return file("recovery/" + job.getName() + "/" + ref, video);
+  }
+
+  File parked(File job, Pending item) {
+    var held = parkedFile(job, item.ref(), item.video());
+    return held.isFile() && held.length() == item.bytes() && !Files.isSymbolicLink(held.toPath())
+        ? held : null;
+  }
+
+  synchronized boolean park(File job, String ref, boolean video, long size, File source, long epoch) {
+    if (job == null || !job.isFile() || source == null || !source.isFile() || size <= 0
+        || size != source.length() || Files.isSymbolicLink(source.toPath())) return false;
+    try {
+      // A different deletion can advance the epoch while this committed row is
+      // removed record-only. remove(ref) revokes its exact entry under this lock.
+      if (epoch < clearedAt || (epoch != generation
+          && !readPending(job).contains(new Pending(ref, size, video, source.getAbsolutePath())))) return false;
+      File held = parkedFile(job, ref, video);
+      if (held.equals(source)) return true;
+      if (held.exists()) return false;
+      Files.move(source.toPath(), held.toPath(), StandardCopyOption.ATOMIC_MOVE);
+      return true;
+    } catch (IOException | SecurityException failed) {
+      return false; // Keep the checkpoint so a later open can recover from the committed URI.
+    }
+  }
+
+  private synchronized void publish(File source, String ref, boolean video, long epoch) throws IOException {
+    checkEpoch(ref, epoch);
     File dest = file(ref, video);
     // A recycled URI or manual repair must never overwrite the last copy.
     File previous = null;
@@ -84,7 +117,7 @@ public final class OriginalStore {
     if (expected <= 0 || staged.length() != expected || !staged.isFile())
       throw new Rejected("暂存文件不完整");
     prepare();
-    if (directory.getUsableSpace() < RESERVE) throw new NoSpace();
+    // ATOMIC_MOVE adopts existing bytes. The space reserve still applies to new writes.
     publish(staged, ref, video, epoch);
   }
 
@@ -166,15 +199,52 @@ public final class OriginalStore {
     }
   }
 
-  public synchronized void remove(String ref) {
-    if (ref == null || ref.isBlank()) return;
+  public boolean remove(String ref) {
+    return ref != null && removeAll(java.util.List.of(ref));
+  }
+
+  public synchronized boolean removeAll(java.util.List<String> refs) {
+    if (refs.isEmpty()) return true;
+    var targets = new java.util.HashSet<>(refs);
+    if (targets.stream().anyMatch(ref -> ref == null || ref.isBlank())) return false;
     generation++;
-    file(ref, false).delete();
-    file(ref, true).delete();
+    try {
+      // A parked file's name depends on its receipt. Remove the file first
+      // so interruption cannot strand an unaddressable copy in the archive.
+      for (File job : purgeList(PENDING)) {
+        var remaining = readPending(job);
+        for (String ref : targets) {
+          Files.deleteIfExists(parkedFile(job, ref, false).toPath());
+          Files.deleteIfExists(parkedFile(job, ref, true).toPath());
+        }
+        if (remaining.removeIf(item -> targets.contains(item.ref()))) {
+          if (remaining.isEmpty()) Files.deleteIfExists(job.toPath());
+          else writeCheckpoint(remaining, job);
+        }
+      }
+      for (String ref : targets) {
+        Files.deleteIfExists(file(ref, false).toPath());
+        Files.deleteIfExists(file(ref, true).toPath());
+      }
+      return true;
+    } catch (IOException denied) {
+      return false;
+    }
+  }
+
+  public void visit(java.util.function.Consumer<File> visitor) throws IOException {
+    if (!directory.isDirectory()) return;
+    try (var entries = Files.newDirectoryStream(directory.toPath())) {
+      for (var file : entries) {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+        if (OWNED.matcher(file.getFileName().toString()).matches() && !Files.isSymbolicLink(file))
+          visitor.accept(file.toFile());
+      }
+    }
   }
 
   public File[] files() {
-    File[] saved = directory.listFiles((dir, name) -> OWNED.matcher(name).matches());
+    File[] saved = directory.listFiles(SAVED);
     return saved == null ? new File[0] : saved;
   }
 
@@ -184,8 +254,78 @@ public final class OriginalStore {
     return size;
   }
 
+  // Write intent before the Room commit. A process restart reconciles only committed URIs.
+  public record Pending(String ref, long bytes, boolean video, String staged) {}
+
+  public synchronized File checkpoint(java.util.List<Pending> items, long epoch) throws IOException {
+    if (epoch < clearedAt || items.isEmpty()) return null;
+    return writeCheckpoint(items, null);
+  }
+
+  public synchronized void finish(File job) {
+    if (job != null && directory.equals(job.getParentFile()) && job.getName().startsWith("saving-")
+        && job.getName().endsWith(".part.pending")) job.delete();
+  }
+
+  private File writeCheckpoint(java.util.List<Pending> items, File existing) throws IOException {
+    prepare();
+    File temp = File.createTempFile("saving-", ".part", directory);
+    try {
+      try (var stream = new FileOutputStream(temp);
+           var out = new java.io.DataOutputStream(new java.io.BufferedOutputStream(stream))) {
+        out.writeInt(items.size());
+        for (Pending item : items) {
+          out.writeUTF(item.ref());
+          out.writeLong(item.bytes());
+          out.writeBoolean(item.video());
+          out.writeUTF(item.staged());
+        }
+      }
+      var file = existing != null ? existing : new File(directory, temp.getName() + ".pending");
+      Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE,
+          StandardCopyOption.REPLACE_EXISTING);
+      return file;
+    } finally {
+      temp.delete();
+    }
+  }
+
+  synchronized File[] pending() {
+    File[] list = directory.listFiles(PENDING);
+    return list == null ? new File[0] : list;
+  }
+
+  static java.util.List<Pending> readPending(File file) throws IOException {
+    try (var in = new java.io.DataInputStream(new java.io.BufferedInputStream(new java.io.FileInputStream(file)))) {
+      int count = in.readInt();
+      if (count <= 0 || count > file.length() / 13) throw new IOException("Invalid copy checkpoint");
+      var result = new java.util.ArrayList<Pending>();
+      for (int i = 0; i < count; i++) {
+        var item = new Pending(in.readUTF(), in.readLong(), in.readBoolean(), in.readUTF());
+        if (item.bytes() <= 0 || !item.ref().startsWith("content://media/"))
+          throw new IOException("Invalid copy record");
+        result.add(item);
+      }
+      return result;
+    }
+  }
+
+  private static final java.io.FilenameFilter SAVED = (dir, name) -> OWNED.matcher(name).matches();
+  private static final java.io.FilenameFilter PENDING =
+      (dir, name) -> name.startsWith("saving-") && name.endsWith(".part.pending");
+
+  private File[] purgeList(java.io.FilenameFilter filter) throws IOException {
+    File[] contents = directory.listFiles(filter);
+    if (contents != null) return contents;
+    if (Files.notExists(directory.toPath())) return new File[0];
+    throw new IOException("无法读取应用内原件目录，请稍后重试");
+  }
+
   public synchronized void clear() throws IOException {
+    File[] jobs = purgeList(PENDING);
+    File[] saved = purgeList(SAVED);
+    for (File file : jobs) Files.deleteIfExists(file.toPath());
     clearedAt = ++generation;
-    for (File entry : files()) Files.deleteIfExists(entry.toPath());
+    for (File entry : saved) Files.deleteIfExists(entry.toPath());
   }
 }

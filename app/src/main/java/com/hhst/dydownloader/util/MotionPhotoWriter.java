@@ -16,11 +16,17 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class MotionPhotoWriter {
+  /** Only an unsupported representation may fall back to its two checked originals. */
+  public static final class Unsupported extends IOException {
+    Unsupported(String message) { super(message); }
+  }
+
   private static final byte[] XMP_HEADER =
       "http://ns.adobe.com/xap/1.0/\0".getBytes(StandardCharsets.US_ASCII);
   private static final Pattern MOTION_PHOTO_ITEM_PATTERN =
@@ -45,14 +51,25 @@ public final class MotionPhotoWriter {
 
   public record Mp4Range(long offset, long length) {}
 
-  public static void write(File stillImageFile, File videoFile, File outputFile)
+  // One transcoded bitmap and its compressed segments at a time. The
+  // lossless JPEG path uses writeJpeg directly and never takes this monitor.
+  public static synchronized void write(File stillImageFile, File videoFile, File outputFile)
       throws IOException {
-    write(stillImageFile, videoFile, outputFile, MotionPhotoWriter::androidToJpeg);
+    if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+    writeEncoded(stillImageFile, videoFile, outputFile, MotionPhotoWriter::androidToJpeg);
   }
 
   public static void write(
       File stillImageFile, File videoFile, File outputFile, ImageTranscoder transcoder)
       throws IOException {
+    writeEncoded(stillImageFile, videoFile, outputFile,
+        still -> new ByteArrayInputStream(transcoder.toJpeg(still)));
+  }
+
+  interface EncodedImage { InputStream open(File source) throws IOException; }
+
+  static void writeEncoded(File stillImageFile, File videoFile, File outputFile,
+      EncodedImage transcoder) throws IOException {
     if (stillImageFile == null || !stillImageFile.isFile()) {
       throw new IOException("Still image file missing");
     }
@@ -71,24 +88,27 @@ public final class MotionPhotoWriter {
     File tmpOutput = new File(outputFile.getAbsolutePath() + ".tmp");
     try (OutputStream out = new FileOutputStream(tmpOutput, false);
         InputStream stillIn = jpeg ? new FileInputStream(stillImageFile)
-            : new ByteArrayInputStream(transcoder.toJpeg(stillImageFile))) {
+            : transcoder.open(stillImageFile)) {
       writePacked(stillIn, videoFile, out);
     } catch (Exception e) {
       if (tmpOutput.exists()) {
         tmpOutput.delete();
       }
+      if (e instanceof java.util.concurrent.CancellationException cancelled) throw cancelled;
+      if (e instanceof IllegalArgumentException invalid) throw invalid;
       if (e instanceof IOException ioException) {
         throw ioException;
       }
       throw new IOException("Failed writing MotionPhoto", e);
     }
 
-    if (outputFile.exists()) {
-      outputFile.delete();
-    }
-    if (!tmpOutput.renameTo(outputFile)) {
+    // Both paths are in the same private staging directory. Never delete a
+    // previous complete result to make room for a rename that can still fail.
+    try {
+      Files.move(tmpOutput.toPath(), outputFile.toPath(),
+          StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } finally {
       tmpOutput.delete();
-      throw new IOException("Cannot finalize MotionPhoto output");
     }
   }
 
@@ -101,10 +121,11 @@ public final class MotionPhotoWriter {
 
   private static long writePacked(InputStream still, File video, OutputStream output) throws IOException {
     long videoLength = video.length();
-    if (!isMp4File(video)) throw new IOException("Invalid MP4 video for MotionPhoto");
+    if (!isMp4File(video)) throw new Unsupported("Invalid MP4 video for MotionPhoto");
     var out = new CountedOutput(output);
-    byte[] buffer = new byte[IO_BUFFER_SIZE];
-    writeJpegWithXmp(still, buildXmpApp1Segment(videoLength), out, buffer);
+    var jpeg = new JpegInput(still);
+    writeJpegWithXmp(jpeg, buildXmpApp1Segment(videoLength), out);
+    byte[] buffer = jpeg.scratch();
     long beforeVideo = out.bytes;
     try (InputStream in = new FileInputStream(video)) {
       for (int count; (count = in.read(buffer)) != -1; ) out.write(buffer, 0, count);
@@ -118,7 +139,7 @@ public final class MotionPhotoWriter {
     private long bytes;
 
     CountedOutput(OutputStream output) {
-      super(output, IO_BUFFER_SIZE);
+      super(output, 4096);
     }
 
     @Override public void write(int value) throws IOException {
@@ -278,9 +299,7 @@ public final class MotionPhotoWriter {
 
   private static byte[] buildXmpApp1Segment(long videoLength) throws IOException {
     String xmpXml =
-        String.format(
-            Locale.ROOT,
-            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
                 + "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
                 + "<rdf:Description rdf:about=\"\""
                 + " xmlns:GCamera=\"http://ns.google.com/photos/1.0/camera/\""
@@ -294,17 +313,16 @@ public final class MotionPhotoWriter {
                 + "<Container:Item Item:Mime=\"image/jpeg\" Item:Semantic=\"Primary\" Item:Length=\"0\" Item:Padding=\"0\"/>"
                 + "</rdf:li>"
                 + "<rdf:li rdf:parseType=\"Resource\">"
-                + "<Container:Item Item:Mime=\"video/mp4\" Item:Semantic=\"MotionPhoto\" Item:Length=\"%d\" Item:Padding=\"0\"/>"
+                + "<Container:Item Item:Mime=\"video/mp4\" Item:Semantic=\"MotionPhoto\" Item:Length=\"" + videoLength + "\" Item:Padding=\"0\"/>"
                 + "</rdf:li>"
                 + "</rdf:Seq></Container:Directory>"
                 + "</rdf:Description>"
                 + "</rdf:RDF>"
-                + "</x:xmpmeta>",
-            videoLength);
+                + "</x:xmpmeta>";
     byte[] xmpBytes = xmpXml.getBytes(StandardCharsets.UTF_8);
     int segmentLength = 2 + XMP_HEADER.length + xmpBytes.length;
     if (segmentLength > 0xFFFF) {
-      throw new IOException("XMP segment exceeds APP1 limit");
+      throw new Unsupported("XMP segment exceeds APP1 limit");
     }
     ByteArrayOutputStream segment = new ByteArrayOutputStream(segmentLength + 2);
     segment.write(0xFF);
@@ -316,10 +334,10 @@ public final class MotionPhotoWriter {
     return segment.toByteArray();
   }
 
-  private static void writeJpegWithXmp(InputStream still, byte[] xmpSegment, OutputStream out, byte[] scan)
+  private static void writeJpegWithXmp(JpegInput still, byte[] xmpSegment, OutputStream out)
       throws IOException {
-    var in = new DataInputStream(new BufferedInputStream(still, IO_BUFFER_SIZE));
-    if (in.readUnsignedShort() != 0xFFD8) throw new IOException("Invalid JPEG signature");
+    var in = new DataInputStream(still);
+    if (in.readUnsignedShort() != 0xFFD8) throw new Unsupported("Invalid JPEG signature");
     out.write(0xFF);
     out.write(0xD8);
     int marker = nextMarker(in);
@@ -333,7 +351,7 @@ public final class MotionPhotoWriter {
       if (marker != 0xE1 || !startsWith(segment, 0, segment.length, XMP_HEADER)) {
         writeSegment(marker, segment, out);
       }
-      marker = marker == 0xDA ? copyScan(in, out, scan) : nextMarker(in);
+      marker = marker == 0xDA ? still.copyScan(out) : nextMarker(in);
     }
     out.write(0xFF);
     out.write(0xD9);
@@ -341,7 +359,7 @@ public final class MotionPhotoWriter {
 
   private static byte[] readSegment(DataInputStream in) throws IOException {
     int length = in.readUnsignedShort() - 2;
-    if (length < 0) throw new IOException("Invalid JPEG segment length");
+    if (length < 0) throw new Unsupported("Invalid JPEG segment length");
     byte[] segment = new byte[length];
     in.readFully(segment);
     return segment;
@@ -357,48 +375,48 @@ public final class MotionPhotoWriter {
   }
 
   private static int nextMarker(DataInputStream in) throws IOException {
-    if (in.readUnsignedByte() != 0xFF) throw new IOException("Invalid JPEG marker");
+    if (in.readUnsignedByte() != 0xFF) throw new Unsupported("Invalid JPEG marker");
     int marker;
     do { marker = in.readUnsignedByte(); } while (marker == 0xFF);
     return marker;
   }
 
-  private static int copyScan(DataInputStream in, OutputStream out, byte[] scan) throws IOException {
-    while (true) {
-      in.mark(scan.length);
-      int length = in.read(scan);
-      if (length < 0) throw new java.io.EOFException("JPEG scan has no ending marker");
-      int copied = 0;
-      for (int index = 0; index < length; ) {
-        if (scan[index++] != (byte) 0xFF) continue;
-        int prefix = index - 1;
-        while (index < length && scan[index] == (byte) 0xFF) index++;
-        if (index == length) {
-          out.write(scan, copied, prefix - copied);
-          in.reset();
-          in.skipNBytes(prefix);
-          int marker = nextMarker(in);
+  /** Owns one read buffer for headers, scans and finally the MP4. No mark/reset or
+   * duplicate scan buffer. DataInputStream reads the next segment at the same cursor. */
+  private static final class JpegInput extends BufferedInputStream {
+    JpegInput(InputStream in) { super(in, IO_BUFFER_SIZE); }
+
+    byte[] scratch() { return buf; }
+
+    int copyScan(OutputStream out) throws IOException {
+      blocks: while (true) {
+        if (pos == count) {
+          if (read() < 0) throw new java.io.EOFException("JPEG scan has no ending marker");
+          pos--;
+        }
+        int start = pos;
+        int end = count;
+        byte[] block = buf;
+        int i = start;
+        while (i < end) {
+          if (block[i++] != (byte) 0xFF) continue;
+          if (i < end && isScanMarker(block[i] & 255)) {
+            i++;
+            continue;
+          }
+          out.write(block, start, i - 1 - start);
+          pos = i;
+          int marker;
+          do { marker = read(); } while (marker == 0xFF);
+          if (marker < 0) throw new java.io.EOFException("Truncated JPEG marker");
           if (!isScanMarker(marker)) return marker;
           out.write(0xFF);
           out.write(marker);
-          copied = length;
-          break;
+          continue blocks;
         }
-        int marker = scan[index++] & 0xFF;
-        if (!isScanMarker(marker)) {
-          out.write(scan, copied, prefix - copied);
-          in.reset();
-          in.skipNBytes(index);
-          return marker;
-        }
-        if (index - prefix > 2) {
-          out.write(scan, copied, prefix - copied);
-          out.write(0xFF);
-          out.write(marker);
-          copied = index;
-        }
+        out.write(block, start, end - start);
+        pos = end;
       }
-      out.write(scan, copied, length - copied);
     }
   }
 
@@ -406,12 +424,12 @@ public final class MotionPhotoWriter {
     return marker == 0 || (marker >= 0xD0 && marker <= 0xD7);
   }
 
-  private static synchronized byte[] androidToJpeg(File imageFile) throws IOException {
+  private static InputStream androidToJpeg(File imageFile) throws IOException {
     BitmapFactory.Options options = new BitmapFactory.Options();
     options.inJustDecodeBounds = true;
     BitmapFactory.decodeFile(imageFile.getAbsolutePath(), options);
     if (options.outWidth <= 0 || options.outHeight <= 0) {
-      throw new IOException("Cannot decode still image dimensions");
+      throw new Unsupported("Cannot decode still image dimensions");
     }
     int sample = 1;
     while ((long) (options.outWidth / sample) * (options.outHeight / sample) > MAX_RENDER_PIXELS) {
@@ -421,13 +439,16 @@ public final class MotionPhotoWriter {
     options.inSampleSize = sample;
     Bitmap bitmap = BitmapFactory.decodeFile(imageFile.getAbsolutePath(), options);
     if (bitmap == null) {
-      throw new IOException("Cannot decode still image");
+      throw new Unsupported("Cannot decode still image");
     }
-    try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-      if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, baos)) {
-        throw new IOException("Cannot encode JPEG for MotionPhoto");
+    // Encode into segments once. Reading releases consumed segments without
+    // a growing contiguous array and a second, full-sized toByteArray copy.
+    try {
+      var jpeg = new okio.Buffer();
+      if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, jpeg.outputStream())) {
+        throw new Unsupported("Cannot encode JPEG for MotionPhoto");
       }
-      return baos.toByteArray();
+      return jpeg.inputStream();
     } finally {
       bitmap.recycle();
     }

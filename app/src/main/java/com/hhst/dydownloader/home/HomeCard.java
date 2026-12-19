@@ -5,7 +5,12 @@ import com.hhst.dydownloader.model.ResourceItem;
 
 /** 资料库条目或下载任务的首页展示状态。 */
 public record HomeCard(ResourceItem item, State state, int progress, String error, long queuedAt,
-    HomeMedia media) {
+    HomeMedia media, String taskKey, int retries) {
+
+  public HomeCard(ResourceItem item, State state, int progress, String error, long queuedAt,
+      HomeMedia media) {
+    this(item, state, progress, error, queuedAt, media, null, 0);
+  }
 
   public HomeCard(ResourceItem item, State state, int progress, String error, long queuedAt) {
     this(item, state, progress, error, queuedAt, HomeMedia.resolve(null, item));
@@ -42,7 +47,19 @@ public record HomeCard(ResourceItem item, State state, int progress, String erro
         state,
         progress,
         error,
-        task.getCreatedAt(), HomeMedia.resolve(task.mediaKind(), task.getResourceItem()));
+        task.getCreatedAt(), HomeMedia.resolve(task.mediaKind(), task.getResourceItem()),
+        task.getKey(), task.getRetries());
+  }
+
+  /** Keep the selection during progress updates, never across replacement or retry. */
+  public boolean sameSelectionAs(HomeCard other) {
+    if (other == null || state != other.state) return false;
+    if (taskKey != null) return taskKey.equals(other.taskKey) && queuedAt == other.queuedAt
+        && retries == other.retries;
+    return other.taskKey == null && item.platform() == other.item.platform()
+        && java.util.Objects.equals(item.id(), other.item.id()) && item.isLeaf() == other.item.isLeaf()
+        && item.sourceKey().equals(other.item.sourceKey()) && item.createTime() == other.item.createTime()
+        && item.downloadPath().equals(other.item.downloadPath());
   }
 
   public String key() {

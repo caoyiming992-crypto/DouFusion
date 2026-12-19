@@ -23,15 +23,20 @@ public abstract class LibraryDao {
         AND (authorPublicId IS NULL OR authorPublicId<>:publicId)
       """)
   public abstract int updatePublicAccount(String key, String authorId, String publicId);
-  @Query("""
-      SELECT w.* FROM library_works w
-      WHERE (:kind = '' OR w.kind = :kind OR (:kind = 'comment' AND w.commentMedia)
-        OR (w.kind IN ('mixed','liveAlbum') AND :kind IN ('album','live'))
-        OR (:kind = 'photosOnly' AND w.kind IN ('image','album'))
-        OR (:kind = 'staticAlbum' AND w.kind = 'album')
-        OR (:kind = 'singleLive' AND w.kind = 'live')
-        OR (:kind = 'still' AND w.kind IN ('image','album','mixed'))
-        OR (:kind = 'motion' AND w.kind IN ('live','liveAlbum','mixed')))
+  @Query("WITH resolved AS (" + LibraryWork.SNAPSHOTS + """
+      )
+      SELECT w.* FROM resolved w
+      WHERE CASE :kind
+        WHEN '' THEN 1
+        WHEN 'comment' THEN w.commentMedia
+        WHEN 'album' THEN w.kind IN ('album','mixed','liveAlbum')
+        WHEN 'live' THEN w.kind IN ('live','mixed','liveAlbum')
+        WHEN 'photosOnly' THEN w.kind IN ('image','album')
+        WHEN 'staticAlbum' THEN w.kind='album'
+        WHEN 'singleLive' THEN w.kind='live'
+        WHEN 'still' THEN w.kind IN ('image','album','mixed')
+        WHEN 'motion' THEN w.kind IN ('live','liveAlbum','mixed')
+        ELSE w.kind=:kind END
         AND (:author = '' OR w.accountKey = :author)
         AND (:since = 0 OR w.savedAt >= :since)
         AND (:collection = 0 OR EXISTS (
@@ -39,11 +44,17 @@ public abstract class LibraryDao {
         AND (:search = '' OR instr(lower(coalesce(w.text,'')),lower(:search)) > 0
           OR instr(lower(coalesce(w.authorNickname,'')),lower(:search)) > 0
           OR instr(lower(coalesce(w.authorSecUserId,'')),lower(:search)) > 0)
-      ORDER BY CASE :orderBy WHEN 'published' THEN w.publishedAt WHEN 'size' THEN w.sizeBytes
+      ORDER BY CASE :orderBy
+        WHEN 'saved' THEN w.savedAt
+        WHEN 'oldest' THEN -w.savedAt
+        WHEN 'published' THEN w.publishedAt
+        WHEN 'publishedOldest' THEN -nullif(w.publishedAt,0)
+        WHEN 'size' THEN w.sizeBytes
+        WHEN 'smallest' THEN -nullif(w.sizeBytes,0)
         ELSE w.savedAt END DESC, w.savedAt DESC, w.id DESC
       LIMIT :limit OFFSET :offset
       """)
-  public abstract List<LibraryWork> works(String kind, String author, long since, long collection,
+  public abstract List<LibraryWork.Snapshot> works(String kind, String author, long since, long collection,
       String search, String orderBy, int limit, int offset);
 
   @Query("""
@@ -70,9 +81,6 @@ public abstract class LibraryDao {
       FROM download_tasks
       """)
   public abstract TaskTotals taskTotals();
-
-  @Query("SELECT id FROM resources WHERE isLeaf = 1 AND id IN (:ids)")
-  public abstract List<Long> coverLeafIds(List<Long> ids);
 
   @Query("""
       WITH source AS (
@@ -103,7 +111,8 @@ public abstract class LibraryDao {
         AND (:filter<>'pinned' OR pinned)
       ORDER BY pinned DESC,
         CASE WHEN :sort='name' THEN nickname END COLLATE NOCASE,
-        CASE :sort WHEN 'first' THEN firstSaved WHEN 'works' THEN works WHEN 'bytes' THEN bytes
+        CASE :sort WHEN 'first' THEN firstSaved WHEN 'earliest' THEN -firstSaved
+          WHEN 'works' THEN works WHEN 'bytes' THEN bytes
           ELSE lastSaved END DESC, lastSaved DESC, accountKey LIMIT :limit OFFSET :offset
       """)
   public abstract List<Creator> creators(String search, String sort, String filter, int limit, int offset);

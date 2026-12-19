@@ -1,7 +1,6 @@
 package com.hhst.dydownloader.library;
 
 import android.graphics.SurfaceTexture;
-import android.util.Log;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
@@ -18,15 +17,13 @@ final class LibraryRenderTarget implements TextureView.SurfaceTextureListener {
   private Surface surface;
   private boolean closed;
   private boolean foreground = true;
-  private final boolean logTimings;
   private boolean touchActive;
   private final Runnable handoff = this::startTextureView;
   private final Runnable swap = this::swapWhenReady;
 
-  LibraryRenderTarget(FlutterSurfaceView startupView, FlutterRenderer renderer, boolean logTimings) {
+  LibraryRenderTarget(FlutterSurfaceView startupView, FlutterRenderer renderer) {
     this.startupView = startupView;
     this.renderer = renderer;
-    this.logTimings = logTimings;
   }
 
   void afterFirstFrame() {
@@ -91,7 +88,6 @@ final class LibraryRenderTarget implements TextureView.SurfaceTextureListener {
     if (closed || surface == null || textureView.getAlpha() == 1f) return;
     textureView.setAlpha(1f);
     startupView.setAlpha(0f);
-    if (logTimings) Log.i("DFP010", "adaptive texture displayed");
   }
 
   @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {

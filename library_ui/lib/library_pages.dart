@@ -67,28 +67,31 @@ class _LinkWorkPageState extends State<LinkWorkPage> {
           builder: (context, snapshot) {
             if (snapshot.hasError)
               return Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      snapshot.error is PlatformException
-                          ? (snapshot.error as PlatformException).message ??
-                                '解析失败'
-                          : '解析失败',
-                    ),
-                    prism.TextButton(
-                      onPressed: () => setState(() {
-                        reported = false;
-                        request = _LinkRequest(widget.link);
-                      }),
-                      child: const Text('重试'),
-                    ),
-                    prism.TextButton(
-                      onPressed: () =>
-                          action(context, 'openLink', {'link': widget.link}),
-                      child: const Text('打开完整解析'),
-                    ),
-                  ],
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        snapshot.error is PlatformException
+                            ? (snapshot.error as PlatformException).message ??
+                                  '解析失败'
+                            : '解析失败',
+                      ),
+                      prism.TextButton(
+                        onPressed: () => setState(() {
+                          reported = false;
+                          request = _LinkRequest(widget.link);
+                        }),
+                        child: const Text('重试'),
+                      ),
+                      prism.TextButton(
+                        onPressed: () =>
+                            action(context, 'openLink', {'link': widget.link}),
+                        child: const Text('打开完整解析'),
+                      ),
+                    ],
+                  ),
                 ),
               );
             final data = snapshot.data;
@@ -108,7 +111,7 @@ class _LinkWorkPageState extends State<LinkWorkPage> {
               });
             }
             return ListView(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
               children: [
                 if (data['advanced'] == true)
                   prism.Card(
@@ -122,9 +125,18 @@ class _LinkWorkPageState extends State<LinkWorkPage> {
                 else ...[
                   prism.Card(
                     child: LibraryRow(
-                      title: Text(label(data, 'title', '未命名作品')),
+                      title: Text(
+                        label(data, 'title', '未命名作品'),
+                        style: prism.AppTextStyle.body.of(
+                          context,
+                          emphasized: true,
+                        ),
+                      ),
                       subtitle: Text(
-                        '${label(data, 'author')} · ${label(data, 'kind')}',
+                        [
+                          label(data, 'author'),
+                          label(data, 'kind'),
+                        ].where((e) => e.isNotEmpty).join('  ·  '),
                       ),
                     ),
                   ),
@@ -201,9 +213,31 @@ class _DownloadQueuePageState extends State<DownloadQueuePage> {
     (tables) => tables.contains('download_tasks'),
     filter: () => {'status': status},
   );
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(Store.call('queueVisibility', {'visible': true}));
+    _lifecycle = AppLifecycleListener(
+      onPause: () => feed.setVisible(false),
+      onResume: () {
+        // Intermediate progress is not persisted while nobody views the queue.
+        if (feed.visible) return;
+        if (feed.rows.any(
+          (row) => row['status'] == 'DOWNLOADING' || row['status'] == 'QUEUED',
+        )) {
+          feed.dirty = true;
+        }
+        feed.setVisible(true);
+      },
+    );
+  }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    unawaited(Store.call('queueVisibility', {'visible': false}));
     feed.dispose();
     super.dispose();
   }
@@ -224,64 +258,88 @@ class _DownloadQueuePageState extends State<DownloadQueuePage> {
                   label: entry.value,
                   checked: status == entry.key,
                   onPressed: () {
+                    if (status == entry.key) return;
                     setState(() => status = entry.key);
-                    feed.reload(preserve: true);
+                    feed.resetView();
                   },
                 ),
             ],
           ),
         ],
       ),
-      Expanded(
-        child: ListenableBuilder(
-          listenable: feed,
-          builder: (context, _) {
-            if (feed.rows.isEmpty) {
-              return Center(
-                child: feed.busy
-                    ? const prism.ActivityIndicator()
-                    : feed.failed
-                    ? prism.TextButton(
-                        onPressed: feed.reload,
-                        child: const Text('读取失败，重试'),
-                      )
-                    : const Text('暂无下载任务'),
-              );
-            }
-            return PrismListView(
-              controller: feed.scroll,
-              padding: const EdgeInsets.all(12),
-              gap: 6,
-              itemCount: feed.rows.length,
-              itemBuilder: (context, i) {
-                final row = feed.rows[i];
-                final state = label(row, 'status');
-                return prism.Card(
-                  child: LibraryRow(
-                    title: Text(
-                      label(row, 'title', '未命名下载'),
+      _LibraryFeed(
+        feed: feed,
+        empty: status.isEmpty ? '暂无下载任务' : '没有${statuses[status]}的任务',
+        tile: (context, i) {
+          final row = feed.rows[i];
+          final state = label(row, 'status');
+          final error = label(row, 'error');
+          final author = label(row, 'author');
+          final saved = number(row, 'saved');
+          final colors = prism.Theme.of(context).colorScheme;
+          final note = prism.AppTextStyle.footnote
+              .of(context)
+              .copyWith(color: colors.onSurfaceVariant);
+          return prism.Card(
+            key: ValueKey(row['task'] ?? i),
+            padding: EdgeInsets.zero,
+            child: LibraryRow(
+              title: Text(
+                label(row, 'title', '未命名下载'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: prism.AppTextStyle.callout.of(context, emphasized: true),
+              ),
+              subtitle: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (author.isNotEmpty || saved > 0)
+                    Text(
+                      [
+                        if (author.isNotEmpty) author,
+                        if (saved > 0) date(saved),
+                      ].join('  ·  '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: note,
+                    ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${statuses[state] ?? state} · ${number(row, 'progress')}%',
+                    style: note.copyWith(
+                      color: state == 'FAILED'
+                          ? colors.error
+                          : colors.onSurface,
+                    ),
+                  ),
+                  if (state == 'FAILED' && error.isNotEmpty)
+                    Text(
+                      error,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                      style: note,
                     ),
-                    subtitle: Text(
-                      '${statuses[state] ?? state} · ${number(row, 'progress')}%',
-                    ),
-                    onTap: () => taskDetail(context, row),
-                    trailing: const GlyphIcon(Glyphs.chevronForward),
-                  ),
-                );
-              },
-            );
-          },
-        ),
+                ],
+              ),
+              onTap: () => taskDetail(context, row),
+              trailing: const GlyphIcon(Glyphs.chevronForward),
+            ),
+          );
+        },
       ),
     ],
   );
-
   Future<void> taskDetail(BuildContext context, RowData row) async {
     final store = widget.store;
     final state = label(row, 'status');
     final failure = label(row, 'error');
+    final target = {
+      'task': row['task'],
+      'saved': row['saved'],
+      'status': state,
+      'retries': row['retries'],
+    };
     final retry = await modal<bool>(
       context,
       store: store,
@@ -303,10 +361,7 @@ class _DownloadQueuePageState extends State<DownloadQueuePage> {
       ],
     );
     if (retry != null && context.mounted) {
-      await action(context, 'queueAction', {
-        'task': row['task'],
-        'retry': retry,
-      });
+      await action(context, 'queueAction', {...target, 'retry': retry});
       if (mounted) feed.reload(preserve: true);
     }
   }
@@ -382,49 +437,28 @@ class _SavedOriginalsPageState extends State<SavedOriginalsPage> {
   Widget build(BuildContext context) => LibraryPage(
     children: [
       Header('已保留原件', back: true),
-      Expanded(
-        child: ListenableBuilder(
-          listenable: feed,
-          builder: (context, _) {
-            if (feed.rows.isEmpty) {
-              return Center(
-                child: feed.busy
-                    ? const prism.ActivityIndicator()
-                    : feed.failed
-                    ? prism.TextButton(
-                        onPressed: feed.reload,
-                        child: const Text('读取失败，重试'),
-                      )
-                    : const Text('暂无应用内副本'),
-              );
-            }
-            return PrismListView(
-              controller: feed.scroll,
-              padding: const EdgeInsets.all(12),
-              gap: 6,
-              itemCount: feed.rows.length,
-              itemBuilder: (context, i) {
-                final row = feed.rows[i];
-                final key = label(row, 'key');
-                return prism.Card(
-                  key: ValueKey(key),
-                  child: LibraryRow(
-                    leading: SizedBox.square(
-                      dimension: 64,
-                      child: LibraryClip(child: Art(0, coverRef: key)),
-                    ),
-                    title: Text(key.endsWith('.mp4') ? '视频' : '图片或实况'),
-                    subtitle: Text(
-                      "${fileSize(number(row, 'bytes'))} · ${date(number(row, 'saved'))}",
-                    ),
-                    onTap: () => action(context, 'viewOriginal', {'key': key}),
-                    trailing: const GlyphIcon(Glyphs.chevronForward),
-                  ),
-                );
-              },
-            );
-          },
-        ),
+      _LibraryFeed(
+        feed: feed,
+        empty: '暂无应用内副本',
+        tile: (context, i) {
+          final row = feed.rows[i];
+          final key = label(row, 'key');
+          return prism.Card(
+            key: ValueKey(key),
+            child: LibraryRow(
+              leading: SizedBox.square(
+                dimension: 60,
+                child: LibraryClip(child: Art(0, coverRef: key)),
+              ),
+              title: Text(key.endsWith('.mp4') ? '视频' : '图片或实况'),
+              subtitle: Text(
+                "${fileSize(number(row, 'bytes'))} · ${date(number(row, 'saved'))}",
+              ),
+              onTap: () => action(context, 'viewOriginal', {'key': key}),
+              trailing: const GlyphIcon(Glyphs.chevronForward),
+            ),
+          );
+        },
       ),
     ],
   );
@@ -529,16 +563,11 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
     ),
   );
 
-  Widget section(String title) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 20, 12, 6),
-    child: Text(title, style: prism.AppTextStyle.headline.of(context)),
-  );
-
   @override
   Widget build(BuildContext context) => LibraryPage(
     children: [
       Header(
-        '下载与抖音接入',
+        _compactCaption(context) ? '下载与接入' : '下载与抖音接入',
         back: true,
         actions: [
           prism.TextButton(onPressed: refresh, child: const Text('刷新')),
@@ -560,9 +589,9 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
               return const Center(child: prism.ActivityIndicator());
             final signer = label(data, 'signer');
             return ListView(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
               children: [
-                section('抖音接入'),
+                _section('抖音接入'),
                 prism.Card(
                   child: Column(
                     children: [
@@ -583,7 +612,7 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                     ],
                   ),
                 ),
-                section('下载'),
+                _section('下载'),
                 prism.Card(
                   child: Column(
                     children: [
@@ -605,7 +634,7 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                     ],
                   ),
                 ),
-                section('存储'),
+                _section('存储'),
                 prism.Card(
                   child: Column(
                     children: [
@@ -635,7 +664,7 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                     ],
                   ),
                 ),
-                section('应用内原件'),
+                _section('应用内原件'),
                 prism.Card(
                   child: Column(
                     children: [
@@ -673,7 +702,7 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                     ],
                   ),
                 ),
-                section('诊断'),
+                _section('诊断'),
                 prism.Card(
                   child: Column(
                     children: [
@@ -700,7 +729,19 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                       if (label(data, 'timing').isNotEmpty)
                         LibraryRow(
                           title: const Text('最近一项下载耗时'),
-                          subtitle: Text(label(data, 'timing')),
+                          subtitle: Text(
+                            label(
+                              data,
+                              'timing',
+                            ).split(' · ').take(3).join(' · '),
+                          ),
+                          trailing: const GlyphIcon(Glyphs.chevronForward),
+                          onTap: () => modal<void>(
+                            context,
+                            store: widget.store,
+                            title: '下载耗时明细',
+                            message: label(data, 'timing'),
+                          ),
                         ),
                       if (label(data, 'error').isNotEmpty)
                         LibraryRow(
@@ -896,8 +937,10 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                 label: '删除',
                 danger: true,
                 onPressed: () async {
-                  if (await remove(context, store, [id]) && context.mounted)
-                    Navigator.pop(context);
+                  final removed = await remove(context, store, {
+                    id: label(widget.work, 'revision'),
+                  });
+                  if (removed && context.mounted) Navigator.pop(context);
                 },
               ),
             ],
@@ -1017,15 +1060,17 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                     child: Center(child: Text('没有可用的本地文件')),
                   ),
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 30),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 30),
                   sliver: SliverGrid.builder(
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 230,
-                          childAspectRatio: .79,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
-                        ),
+                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: slides.length == 1 ? 460 : 230,
+                      childAspectRatio:
+                          MediaQuery.textScalerOf(context).scale(14) > 19
+                          ? 0.63
+                          : 0.755,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                    ),
                     itemCount: slides.length,
                     itemBuilder: (context, i) {
                       final slide = slides[i];
@@ -1056,15 +1101,40 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                               ),
                             ),
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(4, 7, 4, 2),
-                              child: Text(
-                                present
-                                    ? '${label(slide, 'type')} ${i + 1}'
-                                          '${bytes > 0 ? ' · ${fileSize(bytes)}' : ''}'
-                                          '${width > 0 && height > 0 ? ' · $width×$height' : ''}'
-                                    : "${label(slide, 'type')} ${i + 1} · 选择原件",
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              padding: const EdgeInsets.fromLTRB(5, 7, 5, 4),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    "${label(slide, 'type')} ${i + 1}${present ? '' : ' · 选择原件'}",
+                                    style: prism.AppTextStyle.subheadline.of(
+                                      context,
+                                      emphasized: true,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  if (present &&
+                                      (bytes > 0 || width > 0 && height > 0))
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        [
+                                          if (bytes > 0) fileSize(bytes),
+                                          if (width > 0 && height > 0)
+                                            '$width×$height',
+                                        ].join(' · '),
+                                        style: prism.AppTextStyle.footnote
+                                            .of(context)
+                                            .copyWith(
+                                              color: prism.Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                           ],

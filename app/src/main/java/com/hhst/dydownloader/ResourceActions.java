@@ -164,63 +164,123 @@ public final class ResourceActions {
     }
   }
 
-  public static boolean deleteResourceItem(
-      @NonNull ResourceDao resourceDao, @Nullable ResourceItem item, boolean deleteLocalFiles) {
-    if (item != null) {
-      if (item.isLeaf()) {
-        DownloadQueue.removeTasksForResource(item);
-      } else {
-        DownloadQueue.removeTasksByResourceKeys(Set.of(item.key()));
+  // savedAt is the first download and remains unchanged across replacements.
+  public static String deletionRevision(long createTime, String downloadPath) {
+    return createTime + ":" + safeText(downloadPath);
+  }
+
+  /** Check every selected revision before the first deletion. Only Room supplies file references. */
+  public static List<ResourceEntity> deletionTargets(
+      ResourceDao dao, List<Long> ids, @Nullable List<?> revisions) {
+    if (ids.isEmpty() || revisions == null || revisions.size() != ids.size()) return List.of();
+    var ordered = new ArrayList<ResourceEntity>(ids.size());
+    for (int start = 0; start < ids.size(); start += 400) {
+      int end = Math.min(start + 400, ids.size());
+      var byId = new HashMap<Long, ResourceEntity>();
+      for (var row : dao.getByIds(ids.subList(start, end))) byId.put(row.id, row);
+      for (int index = start; index < end; index++) {
+        var row = byId.remove(ids.get(index));
+        if (row == null || row.parentId != 0
+            || !deletionRevision(row.createTime, row.downloadPath).equals(revisions.get(index))) {
+          return List.of();
+        }
+        ordered.add(row);
       }
     }
-    ResourceEntity target =
-        item != null && item.isLeaf()
-            ? resolveExactEntity(resourceDao, item)
-            : resolveTargetEntity(resourceDao, item);
-    if (target != null) {
-      return deleteResourceEntity(resourceDao, target, deleteLocalFiles);
+    return ordered;
+  }
+
+  public static boolean deleteResourceItem(
+      @NonNull ResourceDao resourceDao, @Nullable ResourceItem item, boolean deleteLocalFiles) {
+    if (item == null) return false;
+    ResourceEntity target = resolveExactEntity(resourceDao, item);
+    if (target == null) {
+      // Queue-only cards have no authority to delete a file from an old snapshot.
+      if (!safeText(item.downloadPath()).isBlank()) return false;
+      if (item.isLeaf()) DownloadQueue.removeTasksForResource(item);
+      else DownloadQueue.removeTasksByResourceKeys(Set.of(item.key()));
+      return true;
     }
-    if (deleteLocalFiles
-        && item != null
-        && item.downloadPath() != null
-        && !item.downloadPath().isBlank()
-        && !resourceDao.hasDownloadReference(item.downloadPath())) {
-      deleteFile(item.downloadPath());
-    }
-    return item != null;
+    if (target.platform != item.platform() || target.isLeaf != item.isLeaf()
+        || item.id() == null || item.id() != target.id || item.createTime() != target.createTime
+        || !safeText(item.sourceKey()).equals(safeText(target.sourceKey))
+        || !safeText(item.downloadPath()).equals(safeText(target.downloadPath))) return false;
+    return deleteResourceEntity(resourceDao, target, deleteLocalFiles);
   }
 
   public static boolean deleteResourceEntity(
       @NonNull ResourceDao resourceDao, @Nullable ResourceEntity target, boolean deleteLocalFiles) {
-    if (target == null) {
+    if (target == null || target.id <= 0 || !isCurrent(resourceDao, target)) {
       return false;
     }
 
     boolean groupTaskRemoval = !target.isLeaf;
-    Set<String> taskKeysToDelete = collectOwnedTaskKeys(resourceDao, target, groupTaskRemoval);
+    Set<String> taskKeysToDelete = new HashSet<>();
+    addTaskKey(taskKeysToDelete, target);
+    var children = groupTaskRemoval ? resourceDao.getByParentId(target.id) : List.<ResourceEntity>of();
     if (groupTaskRemoval) {
-      DownloadQueue.removeTasksByResourceKeys(taskKeysToDelete);
-    } else {
-      DownloadQueue.removeTasksByExactResourceKeys(taskKeysToDelete);
+      for (ResourceEntity child : children) {
+        if (child.platform != target.platform) return false;
+        addTaskKey(taskKeysToDelete, child);
+      }
     }
+    Set<String> parentKeys = new HashSet<>();
+    if (!groupTaskRemoval && target.parentId > 0) {
+      // Older slides have only a numeric key. Guard the actual parent while
+      // rebuilding its cover/count, but never remove the parent's history.
+      var parent = resourceDao.getById(target.parentId);
+      if (parent != null) {
+        if (parent.platform != target.platform || parent.isLeaf) return false;
+        addTaskKey(parentKeys, parent);
+      }
+    }
+    if (!DownloadQueue.cancelForDeletion(taskKeysToDelete, groupTaskRemoval, parentKeys)) return false;
+    try {
+      return deleteAfterCancellation(resourceDao, target, deleteLocalFiles);
+    } finally {
+      DownloadQueue.finishDeletion(taskKeysToDelete, groupTaskRemoval, parentKeys);
+    }
+  }
+
+  private static boolean deleteAfterCancellation(
+      ResourceDao resourceDao, ResourceEntity target, boolean deleteLocalFiles) {
+    // A completion can replace the work while cancellation waits for the queue lock.
+    if (!isCurrent(resourceDao, target)) return false;
     List<String> pathsToDelete = deleteLocalFiles ? collectOwnedPaths(resourceDao, target) : List.of();
 
+    // Preserve every private copy and the record if any public deletion is refused.
+    if (!pathsToDelete.isEmpty()) {
+      pathsToDelete.removeIf(path ->
+          resourceDao.referencedOutside(path, target.id, !target.isLeaf, target.parentId));
+      var app = DYDownloaderApp.getInstance();
+      if (!StorageReferenceUtils.deleteOwnedFiles(app, pathsToDelete)) return false;
+      if (app != null && !pathsToDelete.isEmpty()) {
+        var copies = com.hhst.dydownloader.util.LibraryOriginals.store(app);
+        // An unlinked row with a committed receipt denotes a record-only deletion.
+        // Revoke first, and keep a concurrent adoption out until Room has unlinked it.
+        synchronized (copies) {
+          pathsToDelete.removeIf(path ->
+              resourceDao.referencedOutside(path, target.id, !target.isLeaf, target.parentId));
+          if (!copies.removeAll(pathsToDelete)) return false;
+          deleteRecord(resourceDao, target);
+        }
+        return true;
+      }
+    }
+    deleteRecord(resourceDao, target);
+    return true;
+  }
+
+  private static void deleteRecord(ResourceDao resourceDao, ResourceEntity target) {
     if (target.isLeaf && target.parentId > 0) {
       ResourceEntity parent = resourceDao.getById(target.parentId);
       String deletedPath = safeText(target.downloadPath);
       resourceDao.deleteById(target.id);
       syncParentAfterLeafDeletion(resourceDao, parent, deletedPath);
     } else {
-      if (!target.isLeaf && target.id > 0) {
-        resourceDao.deleteByParentId(target.id);
-      }
-      resourceDao.deleteById(target.id);
+      if (!target.isLeaf) resourceDao.deleteWork(target.id);
+      else resourceDao.deleteById(target.id);
     }
-
-    for (String path : pathsToDelete) {
-      if (!resourceDao.hasDownloadReference(path)) deleteFile(path);
-    }
-    return true;
   }
 
   @Nullable
@@ -341,16 +401,12 @@ public final class ResourceActions {
     return new ArrayList<>(paths.values());
   }
 
-  private static Set<String> collectOwnedTaskKeys(
-      @NonNull ResourceDao resourceDao, @NonNull ResourceEntity target, boolean includeBaseKeys) {
-    Set<String> keys = new HashSet<>();
-    addTaskKey(keys, target.id, target.sourceKey, includeBaseKeys);
-    if (!target.isLeaf && target.id > 0) {
-      for (ResourceEntity child : resourceDao.getByParentId(target.id)) {
-        addTaskKey(keys, child.id, child.sourceKey, includeBaseKeys);
-      }
-    }
-    return keys;
+  private static boolean isCurrent(ResourceDao dao, ResourceEntity target) {
+    var current = dao.getById(target.id);
+    return current != null && current.platform == target.platform && current.isLeaf == target.isLeaf
+        && current.parentId == target.parentId && current.createTime == target.createTime
+        && safeText(current.sourceKey).equals(safeText(target.sourceKey))
+        && safeText(current.downloadPath).equals(safeText(target.downloadPath));
   }
 
   public static Set<String> findDownloadedKeys(
@@ -519,18 +575,19 @@ public final class ResourceActions {
       return false;
     }
 
-    LinkedHashMap<String, List<ResourceEntity>> groups = new LinkedHashMap<>();
+    record Work(Platform platform, String source) {}
+    LinkedHashMap<Work, List<ResourceEntity>> groups = new LinkedHashMap<>();
     for (ResourceEntity root : roots) {
       String groupKey = topLevelGroupKey(root);
       if (groupKey.isBlank()) {
         continue;
       }
-      groups.computeIfAbsent(groupKey, unused -> new ArrayList<>()).add(root);
+      groups.computeIfAbsent(new Work(root.platform, groupKey), unused -> new ArrayList<>()).add(root);
     }
 
     boolean changed = false;
-    for (Map.Entry<String, List<ResourceEntity>> entry : groups.entrySet()) {
-      String groupKey = entry.getKey();
+    for (var entry : groups.entrySet()) {
+      String groupKey = entry.getKey().source();
       List<ResourceEntity> group = entry.getValue();
       if (group == null || group.isEmpty()) {
         continue;
@@ -718,9 +775,13 @@ public final class ResourceActions {
       }
     }
     for (ResourceEntity existing : resourceDao.getByParentId(parentId)) {
-      if (existing == null || existing.id == child.id) {
+      if (existing == null || existing.id == child.id || existing.platform != child.platform) {
         continue;
       }
+      // All original motions have the same label. Distinct slot keys beat that legacy fallback.
+      if (!childSourceKey.isBlank() && !safeText(existing.sourceKey).isBlank()) continue;
+      if (!safeText(existing.downloadPath).isBlank() && !safeText(child.downloadPath).isBlank()
+          && !existing.downloadPath.equals(child.downloadPath)) continue;
       if (existing.type == child.type
           && safeText(existing.text).trim().equals(safeText(child.text).trim())) {
         return existing;
@@ -881,13 +942,6 @@ public final class ResourceActions {
     return StorageReferenceUtils.exists(null, path);
   }
 
-  // Only explicit "delete files" actions own both copies. Rollback and replacement never do.
-  private static void deleteFile(@Nullable String path) {
-    var app = DYDownloaderApp.getInstance();
-    if (app != null) com.hhst.dydownloader.util.LibraryOriginals.store(app).remove(path);
-    StorageReferenceUtils.delete(app, path);
-  }
-
   private static String resolveMultiMimeType(Context context, List<String> references) {
     String topLevel = null;
     for (String reference : references) {
@@ -912,24 +966,11 @@ public final class ResourceActions {
     return value == null ? "" : value;
   }
 
-  private static void addTaskKey(
-      Set<String> keys, long resourceId, @Nullable String sourceKey, boolean includeBaseKey) {
-    if (keys == null) {
-      return;
-    }
-    String normalizedSourceKey = SourceKeyUtils.normalize(sourceKey);
-    if (!normalizedSourceKey.isEmpty()) {
-      keys.add(normalizedSourceKey);
-      if (includeBaseKey) {
-        String baseKey = SourceKeyUtils.baseOf(normalizedSourceKey);
-        if (!baseKey.isEmpty()) {
-          keys.add(baseKey);
-        }
-      }
-    }
-    if (resourceId > 0) {
-      keys.add("id:" + resourceId);
-    }
+  private static void addTaskKey(Set<String> keys, ResourceEntity row) {
+    // Same namespace as ResourceItem.key(). Only the queue expands a group to its base key.
+    String key = SourceKeyUtils.normalize(row.sourceKey);
+    if (!key.isEmpty()) keys.add(platformSourceKey(row.platform, key));
+    if (row.id > 0) keys.add(platformSourceKey(row.platform, "id:" + row.id));
   }
 
   @Nullable

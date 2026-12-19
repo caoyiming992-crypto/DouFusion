@@ -30,6 +30,22 @@ import java.util.function.Predicate;
 
 public final class DownloadQueue {
 
+  // Only a visible Room-backed queue needs intermediate percentage invalidations.
+  private static final java.util.concurrent.atomic.AtomicInteger visibleLibraries =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  public static void libraryVisibilityChanged(boolean visible) {
+    visibleLibraries.addAndGet(visible ? 1 : -1);
+  }
+
+  public static synchronized int liveProgress(String key, int stored) {
+    for (int i = TASKS.size() - 1; i >= 0; --i) {
+      DownloadTask task = TASKS.get(i);
+      if (task.getKey().equals(key)) return task.getProgress();
+    }
+    return stored;
+  }
+
   private static final int PROGRESS_PERSIST_STEP = 20;
   private static final List<DownloadTask> TASKS = new ArrayList<>();
   private static final Map<String, DownloadTask.Status> LAST_PERSISTED_STATUS = new LinkedHashMap<>();
@@ -38,7 +54,7 @@ public final class DownloadQueue {
   private static final ExecutorService DB_EXECUTOR = idleDbExecutor();
 
   private static ExecutorService idleDbExecutor() {
-    var executor = new ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+    var executor = new ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
           r -> {
             Thread t = new Thread(r, "dy-queue-db");
             t.setDaemon(true);
@@ -49,19 +65,86 @@ public final class DownloadQueue {
   }
   private static volatile Executor listenerExecutor = Runnable::run;
   private static Handler progressHandler;
-  private static boolean progressPending;
+  private static Runnable progressPending;
   private static final Object INIT_LOCK = new Object();
   private static volatile boolean initialized;
+  // A worker may wake before the insert finishes. Never hold the queue monitor during I/O.
+  private static final Set<String> admitting = new HashSet<>();
+  private record Deletion(Set<String> keys, boolean grouped, Set<String> parents) {
+    boolean matches(String key) {
+      return grouped ? matchesAnyResourceKey(key, keys) : matchesAnyExactResourceKey(key, keys);
+    }
+    boolean blocksAdmission(String key) {
+      // Do not cancel siblings when one slide is deleted, but prevent republishing its parent.
+      return matches(key) || parents.contains(key)
+          || (!grouped && !key.contains("#") && matchesAnyResourceKey(key, keys));
+    }
+  }
+  private static final Set<Deletion> deleting = new HashSet<>();
+
+  private static boolean deleting(String key) {
+    if (!deleting.isEmpty()) {
+      for (var removal : deleting) if (removal.blocksAdmission(key)) return true;
+    }
+    return false;
+  }
+
+  static synchronized DownloadTask nextForWorker() {
+    while (!admitting.isEmpty() && peekNextQueuedTask() == null) {
+      awaitReservation();
+    }
+    return peekNextQueuedTask();
+  }
+
+  private static void awaitReservation() {
+    try {
+      DownloadQueue.class.wait();
+    } catch (InterruptedException stopped) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Download worker interrupted", stopped);
+    }
+  }
   private static Context app;
   private static DownloadTaskDao downloadTaskDao;
 
   private DownloadQueue() {}
 
-  public static void init(Context context) { initialize(context, true); }
+  private static volatile boolean historyDeferred;
 
-  public static void initForJob(Context context) { initialize(context, false); }
+  public static void init(Context context) {
+    initialize(context, true, false);
+    if (historyDeferred) loadHistory();
+  }
 
-  private static void initialize(Context context, boolean scheduleWaitingWork) {
+  private static synchronized void loadHistory() {
+    if (!historyDeferred) return;
+    var history = dbCall(() -> buildRestorePlan(downloadTaskDao.completedHistory()).tasks());
+    if (!deleting.isEmpty() && !history.isEmpty()) {
+      for (var removal : deleting) history.removeIf(task -> removal.matches(task.getResourceKey()));
+    }
+    mergeHistory(TASKS, history);
+    historyDeferred = false;
+    notifyListeners();
+  }
+
+  static void mergeHistory(List<DownloadTask> active, List<DownloadTask> history) {
+    Set<String> seen = new HashSet<>();
+    for (var task : active) seen.add(task.getResourceKey());
+    for (var task : history) {
+      if (task.getStatus() == DownloadTask.Status.COMPLETED && seen.add(task.getResourceKey())) {
+        active.add(task);
+      }
+    }
+    active.sort(java.util.Comparator.comparingLong(DownloadTask::getCreatedAt));
+  }
+
+  // The paged library and the bridge do not need a second in-memory copy of
+  // completed history. Legacy listeners and destructive actions can still load it.
+  public static void initActive(Context context) { initialize(context, true, true); }
+
+  public static void initForJob(Context context) { initialize(context, false, true); }
+
+  private static void initialize(Context context, boolean scheduleWaitingWork, boolean workerOnly) {
     if (initialized) return;
     synchronized (INIT_LOCK) {
       if (initialized) return;
@@ -69,12 +152,19 @@ public final class DownloadQueue {
       progressHandler = new Handler(Looper.getMainLooper());
       listenerExecutor = progressHandler::post;
       downloadTaskDao = AppDatabase.getDatabase(app).downloadTaskDao();
-      DownloadManager.init(app);
-      if (!runRestoreTaskBlocking(DownloadQueue::restorePersistedTasks)) {
-        throw new IllegalStateException("Could not restore download queue");
+      var restore = DB_EXECUTOR.submit(() -> restorePersistedTasks(workerOnly));
+      // Network client construction and queue restoration use independent resources.
+      try {
+        DownloadManager.init(app);
+      } finally {
+        if (!awaitRestore(restore)) {
+          throw new IllegalStateException("Could not restore download queue");
+        }
       }
       initialized = true;
-      if (scheduleWaitingWork && peekNextQueuedTask() != null) DownloadJob.schedule(app);
+      if (scheduleWaitingWork && peekNextQueuedTask() != null && !DownloadJob.schedule(app)) {
+        DownloadService.startFromApp(app);
+      }
     }
   }
 
@@ -83,24 +173,18 @@ public final class DownloadQueue {
     long received = android.os.SystemClock.elapsedRealtime();
     long prepareMs = clickedAtMs > 0 && clickedAtMs <= received ? received - clickedAtMs : -1;
     long accepted = System.currentTimeMillis();
-    init(context);
-    synchronized (DownloadQueue.class) {
-      return addHookReady(request, accepted, clickedAtMs, prepareMs, hostResolveMs, hostIpcMs);
-    }
+    initActive(context);
+    return admit(Platform.DOUYIN.name() + ":" + request.sourceKey(),
+        () -> prepareHook(request, accepted, clickedAtMs, prepareMs, hostResolveMs, hostIpcMs));
   }
 
   public static final class ScheduleUnavailable extends IllegalStateException {
     private ScheduleUnavailable() { super("Could not schedule download"); }
   }
 
-  private static boolean addHookReady(BridgeRequest request, long accepted, long clickedAtMs,
+  private static DownloadTask prepareHook(BridgeRequest request, long accepted, long clickedAtMs,
       long prepareMs, long hostResolveMs, long hostIpcMs) {
     String key = request.sourceKey();
-    String queueKey = Platform.DOUYIN.name() + ":" + key;
-    DownloadTask existing = TASKS.stream().filter(task -> task.getResourceKey().equals(queueKey))
-        .findFirst().orElse(null);
-    if (existing != null && (existing.getStatus() == DownloadTask.Status.QUEUED
-        || existing.getStatus() == DownloadTask.Status.DOWNLOADING)) return false;
     var saved = dbCall(() -> AppDatabase.getDatabase(app).resourceDao()
         .getBySourceKey(Platform.DOUYIN, key));
     if (saved != null && (request.isVideo()
@@ -108,13 +192,13 @@ public final class DownloadQueue {
         : saved.origin != null && saved.origin.endsWith(":original") && saved.childrenNum >= request.assets().size()
             && (!request.mediaKind().matches("live|mixed") || "live".equals(saved.mediaKind)
                 || "mixed".equals(saved.mediaKind))
-            && dbCall(() -> albumIsReadable(saved, request.assets().size())))) {
+            && albumIsReadable(saved, request))) {
       if (!request.publicId().isEmpty() && request.authorId().equals(saved.authorSecUserId)
           && !request.publicId().equals(saved.authorPublicId)) {
         dbCall(() -> AppDatabase.getDatabase(app).libraryDao()
             .updatePublicAccount(key, request.authorId(), request.publicId()));
       }
-      return false;
+      return null;
     }
 
     CardType type = request.isVideo() ? CardType.VIDEO : CardType.ALBUM;
@@ -130,24 +214,56 @@ public final class DownloadQueue {
     var task = new DownloadTask(item, accepted);
     task.setHookRequest(request);
     task.setHostTiming(clickedAtMs, prepareMs, hostResolveMs, hostIpcMs);
-    if (!DownloadJob.schedule(app)) throw new ScheduleUnavailable();
-    dbCall(() -> { persistTask(task); return null; });
-    if (existing != null) {
-      TASKS.remove(existing);
-      if (!existing.getKey().equals(task.getKey())) deletePersistedTaskAsync(existing.getKey());
-    }
-    TASKS.add(task);
-    notifyListeners();
-    return true;
+    return task;
   }
 
-  static boolean albumIsReadable(com.hhst.dydownloader.db.ResourceEntity album, int expected) {
-    var children = AppDatabase.getDatabase(app).resourceDao().getByParentId(album.id);
-    long slides = children.stream().filter(child -> {
-      String key = SourceKeyUtils.normalize(child.sourceKey);
-      return !key.contains("#still-original:") && !key.contains("#motion-original:");
-    }).count();
-    if (slides < expected) return false;
+  // Reserve before the first Room query so a deletion cannot race the saved-media check.
+  static boolean admit(String queueKey, java.util.function.Supplier<DownloadTask> prepare) {
+    synchronized (DownloadQueue.class) {
+      if (pending(queueKey)) return false;
+      admitting.add(queueKey);
+    }
+    try {
+      DownloadTask task = prepare.get();
+      if (task == null) return false;
+      long prepared = android.os.SystemClock.elapsedRealtime();
+      if (!DownloadJob.schedule(app)) throw new ScheduleUnavailable();
+      long scheduled = android.os.SystemClock.elapsedRealtime();
+      commitAdmission(task, prepared, scheduled, android.os.SystemClock::elapsedRealtime);
+      return true;
+    } finally {
+      synchronized (DownloadQueue.class) {
+        admitting.remove(queueKey);
+        DownloadQueue.class.notifyAll();
+      }
+    }
+  }
+
+  // Both link saves and host saves acknowledge only after the actual insert succeeds.
+  static void commitAdmission(DownloadTask task, long prepared, long scheduled,
+      java.util.function.LongSupplier elapsed) {
+    dbCall(() -> { downloadTaskDao.upsert(DownloadTaskEntity.fromTask(task)); return null; });
+    task.admission = new DownloadTask.Admission(prepared, scheduled, elapsed.getAsLong());
+    synchronized (DownloadQueue.class) {
+      TASKS.removeIf(old -> {
+        if (!old.getResourceKey().equals(task.getResourceKey())) return false;
+        if (!old.getKey().equals(task.getKey())) deletePersistedTaskAsync(old.getKey());
+        return true;
+      });
+      TASKS.add(task);
+      notifyListeners();
+    }
+  }
+
+  private static boolean pending(String key) {
+    return admitting.contains(key) || deleting(key) || TASKS.stream().anyMatch(t ->
+        (t.getStatus() == DownloadTask.Status.QUEUED || t.getStatus() == DownloadTask.Status.DOWNLOADING)
+            && t.getResourceKey().equals(key));
+  }
+
+  static boolean albumIsReadable(com.hhst.dydownloader.db.ResourceEntity album, BridgeRequest request) {
+    var children = dbCall(() -> AppDatabase.getDatabase(app).resourceDao().getByParentId(album.id));
+    if (!completeSlots(children, request.assets().stream().map(BridgeRequest.Asset::kind).toList())) return false;
     for (var child : children) {
       String path = child.downloadPath;
       if (path == null || path.isBlank()) return false;
@@ -157,27 +273,76 @@ public final class DownloadQueue {
         } catch (java.io.IOException | IllegalArgumentException | SecurityException unreadable) {
           return false;
         }
-      } else if (!com.hhst.dydownloader.util.StorageReferenceUtils.exists(app, path)) {
+      } else if (!com.hhst.dydownloader.downloader.PlayableVideo.canReadSaved(app, path)) {
         return false;
       }
     }
     return true;
   }
 
+  static boolean completeSlots(List<com.hhst.dydownloader.db.ResourceEntity> children, List<String> kinds) {
+    // A raw pair has a photo primary. A packed live slide also needs the separate still.
+    int[] slots = new int[kinds.size()];
+    for (var child : children) {
+      int i = SourceKeyUtils.photoIndex(child.sourceKey), bit = 1;
+      if (i < 0) { i = SourceKeyUtils.liveIndex(child.sourceKey); bit = 2; }
+      if (i < 0) { i = SourceKeyUtils.markerIndex(child.sourceKey, "#still-original:"); bit = 4; }
+      if (i < 0) { i = SourceKeyUtils.markerIndex(child.sourceKey, "#motion-original:"); bit = 8; }
+      if (i < 0 || i >= slots.length || (slots[i] & bit) != 0
+          || child.type != (bit == 8 ? CardType.VIDEO : CardType.PHOTO)) return false;
+      slots[i] |= bit;
+    }
+    for (int i = 0; i < slots.length; i++) {
+      if (kinds.get(i).equals("live") ? slots[i] != 9 && slots[i] != 14 : slots[i] != 1) return false;
+    }
+    return slots.length > 0;
+  }
+
   private static <T> T dbCall(java.util.concurrent.Callable<T> action) {
     try {
-      return DB_EXECUTOR.submit(action).get();
-    } catch (InterruptedException interrupted) {
-      Thread.currentThread().interrupt();
-      throw new IllegalStateException("Queue interrupted", interrupted);
+      return awaitDatabase(DB_EXECUTOR.submit(action));
     } catch (java.util.concurrent.ExecutionException failed) {
       throw new IllegalStateException("Queue database error", failed.getCause());
     }
   }
 
-  public static void flush() { dbCall(() -> null); }
+  // Room may be committing when the submitting screen is destroyed. Resolve that same
+  // write exactly once before releasing the reservation, then restore the caller's flag.
+  private static <T> T awaitDatabase(Future<T> future) throws java.util.concurrent.ExecutionException {
+    boolean interrupted = false;
+    try {
+      for (;;) {
+        try { return future.get(); }
+        catch (InterruptedException closing) { interrupted = true; }
+      }
+    } finally {
+      if (interrupted) Thread.currentThread().interrupt();
+    }
+  }
 
-  public static synchronized boolean hasWaitingTasks() { return peekNextQueuedTask() != null; }
+  // Synchronous admissions and retries already wait for Room. Only asynchronous
+  // mutations can still be pending when the worker commits or returns to Android.
+  private static final java.util.concurrent.atomic.AtomicInteger pendingWrites =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  private static void postWrite(Runnable write) {
+    pendingWrites.incrementAndGet();
+    try {
+      DB_EXECUTOR.execute(() -> {
+        try { write.run(); }
+        finally { pendingWrites.decrementAndGet(); }
+      });
+    } catch (java.util.concurrent.RejectedExecutionException failure) {
+      pendingWrites.decrementAndGet();
+      throw failure;
+    }
+  }
+
+  public static void flush() {
+    if (pendingWrites.get() != 0) dbCall(() -> null);
+  }
+
+  public static synchronized boolean hasWaitingTasks() { return !admitting.isEmpty() || peekNextQueuedTask() != null; }
 
   public static synchronized List<DownloadTask> getTasks() {
     return copyTasks(TASKS);
@@ -185,7 +350,8 @@ public final class DownloadQueue {
 
   static synchronized DownloadTask peekNextQueuedTask() {
     for (DownloadTask task : TASKS) {
-      if (task.getStatus() == DownloadTask.Status.QUEUED) {
+      if (task.getStatus() == DownloadTask.Status.QUEUED
+          && (admitting.isEmpty() || !admitting.contains(task.getResourceKey()))) {
         return task;
       }
     }
@@ -193,67 +359,67 @@ public final class DownloadQueue {
   }
 
   public static int addAll(List<ResourceItem> items) {
-    return addReadyItems(items, null, 0);
+    if (!initialized || historyDeferred) init(com.hhst.dydownloader.DYDownloaderApp.getInstance());
+    int added = enqueue(items, () -> DownloadJob.schedule(app));
+    if (added > 0) DownloadService.startFromApp(app);
+    return added;
   }
 
   public static int addParsedWork(ResourceItem item, com.hhst.dydownloader.douyin.AwemeProfile album,
       long parsedAt) {
-    return addReadyItems(List.of(item), album, parsedAt);
+    if (!initialized) initActive(com.hhst.dydownloader.DYDownloaderApp.getInstance());
+    var task = new DownloadTask(item);
+    task.parsedProfile = album;
+    task.parsedAt = parsedAt;
+    if (!admit(task.getResourceKey(), () -> task)) return 0;
+    DownloadService.startFromApp(app);
+    return 1;
   }
 
-  private static int addReadyItems(List<ResourceItem> items,
-      com.hhst.dydownloader.douyin.AwemeProfile parsedProfile, long parsedAt) {
-    if (!initialized) init(com.hhst.dydownloader.DYDownloaderApp.getInstance());
+  static int enqueue(List<ResourceItem> items, java.util.function.BooleanSupplier schedule) {
+    if (items == null || items.isEmpty()) return 0;
+    var batch = new LinkedHashMap<String, DownloadTask>();
+    for (var item : items) {
+      if (item == null) continue;
+      String key = item.key();
+      if (!key.isBlank()) batch.computeIfAbsent(key, ignored -> new DownloadTask(item));
+    }
     synchronized (DownloadQueue.class) {
-      return enqueue(items, parsedProfile, parsedAt);
-    }
-  }
-
-  private static int enqueue(List<ResourceItem> items,
-      com.hhst.dydownloader.douyin.AwemeProfile parsedProfile, long parsedAt) {
-    if (items == null || items.isEmpty()) {
-      return 0;
-    }
-    Map<String, DownloadTask> existingTasks = new LinkedHashMap<>();
-    for (DownloadTask task : TASKS) {
-      existingTasks.put(task.getResourceKey(), task);
-    }
-    int added = 0;
-    for (ResourceItem item : items) {
-      if (item == null) {
-        continue;
+      batch.keySet().removeIf(key -> admitting.contains(key) || deleting(key));
+      for (DownloadTask active : TASKS) {
+        if (active.getStatus() == DownloadTask.Status.QUEUED
+            || active.getStatus() == DownloadTask.Status.DOWNLOADING) batch.remove(active.getResourceKey());
       }
-      String resourceKey = item.key();
-      if (resourceKey.isBlank()) {
-        continue;
-      }
-      DownloadTask existing = existingTasks.get(resourceKey);
-      if (existing != null) {
-        if (existing.getStatus() == DownloadTask.Status.QUEUED
-            || existing.getStatus() == DownloadTask.Status.DOWNLOADING) {
-          continue;
-        }
-        TASKS.remove(existing);
-        deletePersistedTaskAsync(existing.getKey());
-      }
-      DownloadTask task = new DownloadTask(item);
-      task.parsedProfile = parsedProfile;
-      task.parsedAt = parsedAt;
-      TASKS.add(task);
-      persistTaskAsync(task);
-      existingTasks.put(resourceKey, task);
-      added++;
+      if (batch.isEmpty()) return 0;
+      admitting.addAll(batch.keySet());
     }
-    if (added > 0) {
-      notifyListeners();
-      DownloadJob.schedule(app);
-      DownloadService.startFromApp(app);
+    try {
+      if (!schedule.getAsBoolean()) throw new ScheduleUnavailable();
+      dbCall(() -> {
+        downloadTaskDao.upsertSelection(batch.values().stream().map(DownloadTaskEntity::fromTask).toList());
+        return null;
+      });
+      synchronized (DownloadQueue.class) {
+        TASKS.removeIf(old -> {
+          var next = batch.get(old.getResourceKey());
+          if (next == null) return false;
+          if (!old.getKey().equals(next.getKey())) deletePersistedTaskAsync(old.getKey());
+          return true;
+        });
+        TASKS.addAll(batch.values());
+        notifyListeners();
+      }
+      return batch.size();
+    } finally {
+      synchronized (DownloadQueue.class) {
+        admitting.removeAll(batch.keySet());
+        DownloadQueue.class.notifyAll();
+      }
     }
-    return added;
   }
 
   public static synchronized void updateTask(DownloadTask task) {
-    if (!TASKS.contains(task)) return;
+    if (TASKS.lastIndexOf(task) < 0) return;
     String key = task.getKey();
     DownloadTask.Status prevStatus = LAST_PERSISTED_STATUS.get(key);
     int prevProgress = LAST_PERSISTED_PROGRESS.getOrDefault(key, -1);
@@ -262,8 +428,11 @@ public final class DownloadQueue {
       LAST_PERSISTED_PROGRESS.put(key, task.getProgress());
       if (prevStatus == DownloadTask.Status.DOWNLOADING && task.getStatus() == prevStatus
           && downloadTaskDao != null) {
-        int progress = task.getProgress();
-        DB_EXECUTOR.execute(() -> downloadTaskDao.updateProgress(key, progress));
+        if (visibleLibraries.get() > 0) {
+          long saved = task.getCreatedAt();
+          int progress = task.getProgress(), retries = task.getRetries();
+          postWrite(() -> downloadTaskDao.updateProgress(key, saved, retries, progress));
+        }
       } else {
         persistTaskAsync(task);
       }
@@ -299,10 +468,12 @@ public final class DownloadQueue {
   public static synchronized boolean contains(DownloadTask task) { return TASKS.contains(task); }
 
   static synchronized boolean isActive(DownloadTask task) {
-    return TASKS.contains(task) && !task.jobStopped();
+    return !task.jobStopped() && TASKS.lastIndexOf(task) >= 0;
   }
 
   static synchronized void completeTask(DownloadTask task, Runnable commitMediaAndTask) {
+    // An in-flight cancellation owns this key until its Room result is known.
+    while (!admitting.isEmpty() && admitting.contains(task.getResourceKey())) awaitReservation();
     requireActive(task);
     // Earlier asynchronous progress snapshots must reach Room before the completion transaction.
     flush();
@@ -310,27 +481,80 @@ public final class DownloadQueue {
     task.releaseTransferData();
     task.setStatus(DownloadTask.Status.COMPLETED);
     task.setProgress(100);
-    LAST_PERSISTED_STATUS.put(task.getKey(), task.getStatus());
-    LAST_PERSISTED_PROGRESS.put(task.getKey(), task.getProgress());
+    LAST_PERSISTED_STATUS.remove(task.getKey());
+    LAST_PERSISTED_PROGRESS.remove(task.getKey());
     notifyListeners();
   }
 
-  public static synchronized void retryTask(DownloadTask task) {
-    if (task == null) {
-      return;
+  static synchronized void releaseCompleted(DownloadTask task) {
+    if (historyDeferred && LISTENERS.isEmpty() && task.getStatus() == DownloadTask.Status.COMPLETED) {
+      TASKS.remove(task); // Only after Room commit and terminal notification delivery.
     }
+  }
+
+  public static synchronized boolean retryTask(DownloadTask task) {
+    if (task == null || admitting.contains(task.getResourceKey()) || deleting(task.getResourceKey())) return false;
     for (DownloadTask existing : TASKS) {
-      if (existing.getKey().equals(task.getKey())) {
-        if (existing.getStatus() != DownloadTask.Status.FAILED) return;
-        existing.setStatus(DownloadTask.Status.QUEUED);
-        existing.markEnqueued();
-        existing.setProgress(0);
-        existing.setRetries(existing.getRetries() + 1);
-        persistTaskAsync(existing);
-        notifyListeners();
-        DownloadJob.schedule(app);
-        DownloadService.startFromApp(app);
-        return;
+      if (!existing.getKey().equals(task.getKey())) continue;
+      if (existing.getStatus() != DownloadTask.Status.FAILED
+          || task.getStatus() != DownloadTask.Status.FAILED
+          || task.getCreatedAt() != existing.getCreatedAt()
+          || task.getRetries() != existing.getRetries()) return false;
+      if (!DownloadJob.schedule(app)) throw new ScheduleUnavailable();
+      var snapshot = existing.copy();
+      snapshot.setStatus(DownloadTask.Status.QUEUED);
+      snapshot.setProgress(0);
+      snapshot.setRetries(existing.getRetries() + 1);
+      dbCall(() -> { persistTask(snapshot); return null; });
+      // A late callback from the failed attempt must not mutate the retry.
+      snapshot.markEnqueued();
+      TASKS.set(TASKS.indexOf(existing), snapshot);
+      notifyListeners();
+      DownloadService.startFromApp(app);
+      return true;
+    }
+    return false;
+  }
+
+  // Validate the row shown in Flutter while holding the same lock used to admit replacements.
+  public static boolean applyLibraryAction(String key, Long saved, String status,
+      Integer retries, boolean retry) {
+    if (key == null || key.isBlank() || saved == null || status == null || retries == null) return false;
+    final DownloadTask task;
+    final String resourceKey;
+    final String expected;
+    synchronized (DownloadQueue.class) {
+      if (admitting.contains(key) || deleting(key)) return false;
+      task = TASKS.stream().filter(entry -> entry.getKey().equals(key)).findFirst().orElse(null);
+      resourceKey = task == null ? key : task.getResourceKey();
+      if (!resourceKey.equals(key) && (admitting.contains(resourceKey) || deleting(resourceKey))) return false;
+      expected = task == null ? "COMPLETED" : task.getStatus().name();
+      if (!expected.equals(status)) return false;
+      if (task == null) {
+        if (!historyDeferred || retry) return false;
+      } else {
+        if (task.getCreatedAt() != saved || task.getRetries() != retries) return false;
+        if (retry) return retryTask(task);
+      }
+      admitting.add(resourceKey);
+      if (!resourceKey.equals(key)) admitting.add(key);
+    }
+    // The channel runs on the library query executor. Keep the row and its staged bytes
+    // until the exact version has been deleted. Do not hold the queue monitor during I/O.
+    boolean removed = false;
+    try {
+      removed = dbCall(() -> task == null
+          ? downloadTaskDao.removeCompleted(key, saved, retries)
+          : downloadTaskDao.removeVersion(key, task.getCreatedAt(), expected, task.getRetries())) == 1;
+      return removed;
+    } finally {
+      synchronized (DownloadQueue.class) {
+        admitting.remove(resourceKey);
+        if (!resourceKey.equals(key)) admitting.remove(key);
+        DownloadQueue.class.notifyAll();
+        if (removed && removeLoadedTasks(resourceKey::equals, false).isEmpty() && app != null) {
+          com.hhst.dydownloader.fusion.DownloadNotices.removeCompleted(app, key);
+        }
       }
     }
   }
@@ -378,13 +602,77 @@ public final class DownloadQueue {
     removeMatchingTasks(key -> matchesAnyExactResourceKey(key, normalizedTargets));
   }
 
+  // Called only after ResourceActions verified the actual work. Never wait for an admission,
+  // and never hold the queue monitor across the database or file operations of a deletion.
+  public static boolean cancelForDeletion(Set<String> keys, boolean grouped, Set<String> parentKeys) {
+    var removal = new Deletion(normalizeExactTaskKeys(keys), grouped, normalizeExactTaskKeys(parentKeys));
+    if (removal.keys().isEmpty()) return false;
+    if (!initialized) {
+      Context context = com.hhst.dydownloader.DYDownloaderApp.getInstance();
+      if (context != null) initActive(context);
+    }
+    boolean reserved = false;
+    boolean ready = false;
+    try {
+      List<String> taskKeys;
+      boolean deferred;
+      synchronized (DownloadQueue.class) {
+        if (admitting.stream().anyMatch(removal::blocksAdmission)) return false;
+        if (!grouped) {
+          for (var task : TASKS) {
+            if ((task.getStatus() == DownloadTask.Status.DOWNLOADING || task.getStatus() == DownloadTask.Status.QUEUED)
+                && !removal.matches(task.getResourceKey()) && removal.blocksAdmission(task.getResourceKey())) return false;
+          }
+        }
+        for (var other : deleting) {
+          if (other.keys().stream().anyMatch(removal::blocksAdmission)
+              || removal.keys().stream().anyMatch(other::blocksAdmission)
+              || !java.util.Collections.disjoint(other.parents(), removal.parents())) return false;
+        }
+        deleting.add(removal);
+        reserved = true;
+        deferred = historyDeferred;
+        taskKeys = removeLoadedTasks(removal::matches, false);
+      }
+      if (downloadTaskDao != null && (deferred || !taskKeys.isEmpty())) {
+        var history = dbCall(() -> {
+          var done = deferred ? downloadTaskDao.completedKeysForDeletion(
+              grouped ? normalizeTaskKeys(keys) : removal.keys(), grouped) : List.<String>of();
+          taskKeys.addAll(done);
+          if (!taskKeys.isEmpty()) downloadTaskDao.deleteByKeys(taskKeys);
+          return done;
+        });
+        if (app != null) {
+          for (String key : history) com.hhst.dydownloader.fusion.DownloadNotices.removeCompleted(app, key);
+        }
+      }
+      ready = true;
+      return true;
+    } finally {
+      if (reserved && !ready) finishDeletion(keys, grouped, parentKeys);
+    }
+  }
+
+  public static synchronized void finishDeletion(Set<String> keys, boolean grouped, Set<String> parentKeys) {
+    deleting.remove(new Deletion(normalizeExactTaskKeys(keys), grouped, normalizeExactTaskKeys(parentKeys)));
+  }
+
   private static void removeMatchingTasks(Predicate<String> matches) {
+    if (historyDeferred) loadHistory();
+    removeLoadedTasks(matches);
+  }
+
+  private static void removeLoadedTasks(Predicate<String> matches) {
+    removeLoadedTasks(matches, true);
+  }
+
+  private static List<String> removeLoadedTasks(Predicate<String> matches, boolean deleteAsync) {
     List<String> removedTaskKeys = new ArrayList<>();
     boolean cancelRunning = false;
     Iterator<DownloadTask> iterator = TASKS.iterator();
     while (iterator.hasNext()) {
       DownloadTask existing = iterator.next();
-      if (!matches.test(existing.getResourceKey())) {
+      if (admitting.contains(existing.getResourceKey()) || !matches.test(existing.getResourceKey())) {
         continue;
       }
       cancelRunning |= existing.getStatus() == DownloadTask.Status.DOWNLOADING;
@@ -397,13 +685,24 @@ public final class DownloadQueue {
     for (String taskKey : removedTaskKeys) {
       LAST_PERSISTED_STATUS.remove(taskKey);
       LAST_PERSISTED_PROGRESS.remove(taskKey);
-      deletePersistedTaskAsync(taskKey);
-      if (app != null) DB_EXECUTOR.execute(() -> new DownloadStaging(app, taskKey).remove());
+      if (deleteAsync) deletePersistedTaskAsync(taskKey);
+      // The single drain owns staged bytes through publication and private-copy adoption.
+      // Running deletion there also prevents erasing a replacement task's checkpoints.
+      if (app != null) DownloadJob.execute(() -> {
+        if (mayDiscardStaging(taskKey)) new DownloadStaging(app, taskKey).remove();
+      });
     }
 
     if (!removedTaskKeys.isEmpty()) {
       notifyListeners();
     }
+    return removedTaskKeys;
+  }
+
+  static synchronized boolean mayDiscardStaging(String key) {
+    if (admitting.contains(key)) return false;
+    for (var task : TASKS) if (key.equals(task.getKey())) return false;
+    return true;
   }
 
   public static synchronized void addListener(Listener listener) {
@@ -419,9 +718,18 @@ public final class DownloadQueue {
       return;
     }
     LISTENERS.remove(listener);
+    if (LISTENERS.isEmpty()) cancelProgress();
+  }
+
+  private static void cancelProgress() {
+    if (progressPending == null) return;
+    progressHandler.removeCallbacks(progressPending);
+    progressPending = null;
   }
 
   private static void notifyListeners() {
+    // The full snapshot already includes every pending progress change.
+    cancelProgress();
     if (LISTENERS.isEmpty()) return;
     List<DownloadTask> snapshot = copyTasks(TASKS);
     List<Listener> listeners = new ArrayList<>(LISTENERS);
@@ -431,41 +739,38 @@ public final class DownloadQueue {
   }
 
   private static void notifyProgress() {
-    if (LISTENERS.isEmpty() || progressPending) return;
+    if (LISTENERS.isEmpty() || progressPending != null) return;
     if (progressHandler == null) {
       notifyListeners();
       return;
     }
-    progressPending = true;
-    progressHandler.postDelayed(() -> {
-      synchronized (DownloadQueue.class) {
-        progressPending = false;
-        notifyListeners();
+    progressPending = new Runnable() {
+      @Override public void run() {
+        synchronized (DownloadQueue.class) {
+          if (progressPending != this) return;
+          progressPending = null;
+          notifyListeners();
+        }
       }
-    }, 100);
+    };
+    if (!progressHandler.postDelayed(progressPending, 100)) progressPending = null;
   }
 
   private static void dispatchQueueChanged(Listener listener, List<DownloadTask> snapshot) {
     listenerExecutor.execute(() -> listener.onQueueChanged(snapshot));
   }
 
-  private static void restorePersistedTasks() {
+  private static void restorePersistedTasks(boolean workerOnly) {
     if (downloadTaskDao == null) {
       return;
     }
 
-    List<DownloadTaskEntity> rows = downloadTaskDao.getAll();
-    Set<String> interrupted = new HashSet<>();
-    for (DownloadTaskEntity row : rows) {
-      if ("DOWNLOADING".equals(row.status)) interrupted.add(row.taskKey);
-    }
+    List<DownloadTaskEntity> rows = workerOnly ? downloadTaskDao.forWorker() : downloadTaskDao.getAll();
     RestorePlan plan = buildRestorePlan(rows);
     if (app != null) DownloadStaging.prune(app, AppDatabase.getDatabase(app).resourceDao(), plan.tasks().stream()
         .filter(task -> task.getStatus() != DownloadTask.Status.COMPLETED)
         .map(DownloadTask::getKey).collect(java.util.stream.Collectors.toSet()));
-    for (DownloadTask task : plan.tasks()) {
-      if (interrupted.contains(task.getKey())) persistTask(task);
-    }
+    repairRestoredStates(downloadTaskDao, rows, plan.tasks());
     for (String obsoleteTaskKey : plan.obsoleteTaskKeys()) {
       deletePersistedTask(obsoleteTaskKey);
     }
@@ -475,7 +780,25 @@ public final class DownloadQueue {
     synchronized (DownloadQueue.class) {
       clearInMemoryQueue();
       TASKS.addAll(plan.tasks());
+      historyDeferred = workerOnly && rows.stream().noneMatch(row -> "COMPLETED".equals(row.status));
       notifyListeners();
+    }
+  }
+
+  // Repair the status visible to paged Room queries without losing the original retry payload.
+  static void repairRestoredStates(DownloadTaskDao dao, List<DownloadTaskEntity> rows,
+      List<DownloadTask> tasks) {
+    if (tasks.isEmpty()) return;
+    Map<String, DownloadTaskEntity> unfinished = new LinkedHashMap<>();
+    for (var row : rows) {
+      if (!"COMPLETED".equals(row.status)) unfinished.put(row.taskKey, row);
+    }
+    for (var task : tasks) {
+      var row = unfinished.get(task.getKey());
+      if (row != null && (!task.getStatus().name().equals(row.status)
+          || task.getProgress() != row.progress || !java.util.Objects.equals(task.getError(), row.error))) {
+        dao.repairState(row.taskKey, row.addedAt, task.getStatus().name(), task.getProgress(), task.getError());
+      }
     }
   }
 
@@ -486,12 +809,21 @@ public final class DownloadQueue {
     downloadTaskDao.upsert(DownloadTaskEntity.fromTask(task));
   }
 
+  // The full payload was persisted at admission. Transitions must not resurrect
+  // a removed row or overwrite a newer download of the same work.
   private static void persistTaskAsync(DownloadTask task) {
-    if (task == null) {
-      return;
+    var dao = downloadTaskDao;
+    if (dao == null) return;
+    String key = task.getKey();
+    long saved = task.getCreatedAt();
+    int retries = task.getRetries(), progress = task.getProgress();
+    String error = task.getError();
+    switch (task.getStatus()) {
+      case DOWNLOADING -> postWrite(() -> dao.markRunning(key, saved, retries));
+      case FAILED -> postWrite(() -> dao.markFailed(key, saved, retries, progress, error));
+      case QUEUED -> postWrite(() -> dao.markInterrupted(key, saved, retries, error));
+      case COMPLETED -> { /* Stored only with the media transaction. */ }
     }
-    DownloadTask snapshot = task.copy();
-    DB_EXECUTOR.execute(() -> persistTask(snapshot));
   }
 
   private static void deletePersistedTask(String taskKey) {
@@ -505,7 +837,7 @@ public final class DownloadQueue {
     if (taskKey == null || taskKey.isBlank()) {
       return;
     }
-    DB_EXECUTOR.execute(() -> deletePersistedTask(taskKey));
+    postWrite(() -> deletePersistedTask(taskKey));
   }
 
   private static void clearInMemoryQueue() {
@@ -518,13 +850,13 @@ public final class DownloadQueue {
     if (restoreTask == null) {
       return true;
     }
-    Future<?> future = DB_EXECUTOR.submit(restoreTask);
+    return awaitRestore(DB_EXECUTOR.submit(restoreTask));
+  }
+
+  private static boolean awaitRestore(Future<?> future) {
     try {
-      future.get();
+      awaitDatabase(future);
       return true;
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      return clearFailedRestore();
     } catch (Exception failure) {
       java.util.logging.Logger.getLogger("DFPQueue").log(
           java.util.logging.Level.WARNING, "Failed to load persisted tasks", failure);

@@ -184,7 +184,7 @@ internal object HostModels {
             ?: commentLiveModel(image)
         if (motion == null) return BridgeRequest.Asset("image", still, "", emptyList(), stillMirrors)
         val clips = (videoCandidates(motion, 0, compatibleFirst = true) + commentLiveUrls(motion)).distinct()
-            .filter { !DouyinMediaUrls.hasWatermark(com.xposed.douyinhelper.util.UrlParser.rewritePlayPath(it)) }
+            .filter { it !in stills && !DouyinMediaUrls.hasWatermark(com.xposed.douyinhelper.util.UrlParser.rewritePlayPath(it)) }
             .take(BridgeRequest.MAX_VIDEO_CANDIDATES)
         return BridgeRequest.Asset("live", clips.firstOrNull() ?: return null, still, clips.drop(1), stillMirrors)
     }
@@ -192,7 +192,12 @@ internal object HostModels {
     private fun cleanStills(image: Any): List<String> {
         val clean: (String) -> Boolean = { !DouyinMediaUrls.hasWatermark(it) }
         fun from(model: Any?): List<String> {
+            if (model == null) return emptyList()
             val sources = items(model).ifEmpty { items(value(model, "getUrlList", "urlList", "url_list")) }
+                .ifEmpty {
+                    if (model is List<*> || model is Array<*> || model is String) emptyList()
+                    else items(jsonValue(model, "url_list"))
+                }
             return if (sources.isEmpty()) listOfNotNull(url(model, eligible = clean))
                 else sources.mapNotNull { url(it, eligible = clean) }
         }
@@ -237,24 +242,32 @@ internal object HostModels {
 
     private fun author(model: Any) = value(model, "getAuthor", "author", "getUser", "user")
 
-    private fun images(model: Any, comment: Boolean): List<Any> {
+    private fun images(model: Any, comment: Boolean): List<Any?> {
+        // A comment's key includes its original one-based slot, even when
+        // adjacent entries have not been loaded by the host yet.
+        fun slots(source: Any?): List<Any?> = when (source) {
+            is List<*> -> source
+            is Array<*> -> source.asList()
+            else -> emptyList()
+        }
         val names = if (comment) listOf("getImageList", "getImages", "getImageInfos", "imageList",
             "images", "image_list", "getImage", "image") else listOf("getImages", "images", "getImagePostInfo",
             "imagePostInfo", "image_post_info", "getImageInfos",
             "imageInfos", "getImageList", "imageList")
         for (name in names) {
             val field = value(model, name) ?: continue
-            val list = items(field).ifEmpty {
-                items(value(field, "getImages", "images", "getImageList", "imageList"))
+            val list = slots(field).ifEmpty {
+                slots(value(field, "getImages", "images", "getImageList", "imageList"))
             }
-            if (list.isNotEmpty()) return list
-            if (comment && name in listOf("getImage", "image")) return listOf(field)
+            if (list.isNotEmpty() && (comment || list.any { it != null })) return list
+            if (comment && name in listOf("getImage", "image") &&
+                field !is List<*> && field !is Array<*>) return listOf(field)
         }
-        return items(jsonValue(model, if (comment) "image_list" else "images"))
+        return slots(jsonValue(model, if (comment) "image_list" else "images"))
     }
 
     fun post(aweme: Any, quality: Int): BridgeRequest? {
-        val images = images(aweme, false)
+        val images = images(aweme, false).filterNotNull()
         val assets = if (images.isNotEmpty()) images.map { imageAsset(it) ?: return null } else {
             val video = value(aweme, "getVideo", "video")
             val addresses = videoCandidates(video, quality)
@@ -264,27 +277,56 @@ internal object HostModels {
         return request(aweme, stablePostId(aweme), "", assets)
     }
 
+    private fun commentKeyPart(raw: Any?): String? {
+        if (raw !is String && raw !is Number) return null
+        val id = raw.toString().trim()
+        return id.takeIf { it.length in 1..24 && it.all { c -> c in '0'..'9' } && it.any { c -> c != '0' } }
+    }
+
+    fun commentSlots(comment: Any): List<Any?> = images(comment, true).toList()
+
+    fun commentImageCount(comment: Any): Int = images(comment, true).size
+
+    fun commentId(comment: Any): String =
+        listOf("getCid", "cid", "getCommentId", "commentId")
+            .firstNotNullOfOrNull { commentKeyPart(value(comment, it)) }
+            ?: commentKeyPart(jsonValue(comment, "cid")).orEmpty()
+
+    fun commentWorkId(comment: Any, boundWorkId: String = ""): String =
+        parentWorkId(comment, commentId(comment), boundWorkId)
+
+    private fun parentWorkId(comment: Any, id: String, boundWorkId: String): String {
+        if (id.isEmpty()) return ""
+        fun parent(raw: Any?) = commentKeyPart(raw)?.takeUnless { it == id }
+        // The attached Aweme can be the comment browser's own synthetic item.
+        return listOf("getAwemeId", "awemeId", "aweme_id")
+            .firstNotNullOfOrNull { parent(value(comment, it)) }
+            ?: parent(jsonValue(comment, "aweme_id"))
+            ?: parent(model(comment, false)?.let(::stablePostId))
+            ?: parent(boundWorkId).orEmpty()
+    }
+
     fun comment(comment: Any, selected: Any?, boundWorkId: String = "", pagerIndex: Int = -1, pagerTotal: Int = -1): BridgeRequest? {
-        val id = text(comment, "getCid", "cid", "getCommentId", "commentId")
-            .ifBlank { jsonValue(comment, "cid")?.toString().orEmpty() }
-        val attached = model(comment, false)
-        val workId = attached?.let(::stablePostId)?.takeIf { it.isNotBlank() }
-            ?: text(comment, "getAwemeId", "awemeId", "aweme_id")
-                .ifBlank { jsonValue(comment, "aweme_id")?.toString().orEmpty() }
-                .ifBlank { boundWorkId }
-        val images = images(comment, true)
-        if (id.isBlank() || workId.isBlank() || id == workId || images.isEmpty()) return null
-        if (images.size == 1) {
-            return request(comment, workId, id, listOf(imageAsset(images.first()) ?: return null))
+        val id = commentId(comment)
+        val workId = parentWorkId(comment, id, boundWorkId)
+        if (workId.isEmpty()) return null
+        val slots = commentSlots(comment)
+        val page = if (pagerTotal > 0 || pagerIndex >= 0) {
+            if (pagerTotal != slots.size || pagerIndex !in slots.indices) return null
+            pagerIndex
+        } else null
+        val index = if (selected == null) {
+            page ?: if (slots.size == 1) 0 else return null
+        } else {
+            val matches = slots.indices.filter { slots[it] === selected }.ifEmpty {
+                val wanted = imageAsset(selected) ?: return null
+                slots.indices.filter { slots[it]?.let(::imageAsset) == wanted }
+            }
+            if (page != null) page.takeIf { it in matches } ?: return null
+            else matches.singleOrNull() ?: return null
         }
-        val selectedAsset = selected?.let(::imageAsset)
-        val matches = images.withIndex().filter { (index, image) ->
-            if (pagerTotal == images.size && pagerIndex == index) return@filter true
-            image === selected || (selectedAsset != null && imageAsset(image) == selectedAsset)
-        }
-        val match = matches.singleOrNull() ?: return null
-        return request(comment, workId, id,
-            listOf(imageAsset(match.value) ?: return null), match.index + 1)
+        val asset = slots[index]?.let(::imageAsset) ?: return null
+        return request(comment, workId, id, listOf(asset), if (slots.size > 1) index + 1 else 0)
     }
 
     fun stablePostId(aweme: Any) = text(aweme, "getAid", "getAwemeId", "aid", "awemeId", "aweme_id")
@@ -307,7 +349,11 @@ internal object HostModels {
         val avatar = url(value(user, "getAvatarThumb", "avatarThumb", "avatar_thumb")) ?: ""
         val description = text(model, "getDesc", "desc", "getText", "text").take(2000)
         val time = text(model, "getCreateTime", "createTime", "create_time").toLongOrNull() ?: 0L
-        val timestamp = if (time in 1..9_999_999_999L) time * 1000L else time
+        val timestamp = when {
+            time in 1..9_999_999_999L -> time * 1000L
+            commentId.isNotEmpty() && time < 0L -> 0L
+            else -> time
+        }
         return runCatching {
             BridgeRequest(workId, commentId,
                 authorId.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,180}")) } ?: "",

@@ -10,6 +10,30 @@ import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 
 public class DownloadNoticesTest {
+  @Test public void delayedStartAndProgressShareTheSameThrottleWindow() {
+    var task = new DownloadTask(null);
+    assertTrue(task.progressNoticeDue(0));
+    task.setProgress(9);
+    assertTrue(task.delayedProgressNoticeDue(500));
+    task.setProgress(10);
+    assertFalse(task.progressNoticeDue(501));
+    task.setProgress(19);
+    assertTrue(task.progressNoticeDue(1000));
+    assertFalse(task.delayedProgressNoticeDue(1001));
+  }
+
+  @Test public void reportsProgressEvenWhenSamplesSkipExactMultiplesOfTen() {
+    var task = new DownloadTask(null);
+    assertTrue(task.progressNoticeDue(0));
+    task.setProgress(19);
+    assertTrue(task.progressNoticeDue(501));
+    task.setProgress(28);
+    assertFalse(task.progressNoticeDue(999));
+    task.setProgress(39);
+    assertTrue(task.progressNoticeDue(1001));
+    assertFalse(task.progressNoticeDue(1701));
+  }
+
   @Test public void intermediateUpdatesAreThrottledAndRestartResetsTheClock() {
     var task = new DownloadTask(null);
     assertTrue(task.progressNoticeDue(10));

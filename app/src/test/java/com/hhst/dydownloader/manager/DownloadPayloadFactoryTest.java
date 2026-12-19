@@ -2,17 +2,150 @@ package com.hhst.dydownloader.manager;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 
+import com.hhst.dydownloader.db.DownloadTaskEntity;
 import com.hhst.dydownloader.douyin.AwemeProfile;
 import com.hhst.dydownloader.douyin.MediaType;
 import com.hhst.dydownloader.model.CardType;
 import com.hhst.dydownloader.model.Platform;
 import com.hhst.dydownloader.model.ResourceItem;
+import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 
 public class DownloadPayloadFactoryTest {
+  private static ResourceItem slide(String key, String still, String clip) {
+    return new ResourceItem(Platform.DOUYIN, null, -1L, 0, "", "", CardType.PHOTO, 0, 0,
+        true, still, null, key, clip.isEmpty() ? List.of() : List.of(clip), true, "", "");
+  }
+
+  private static ResourceItem album(List<ResourceItem> children, String motion) {
+    return new ResourceItem(Platform.DOUYIN, null, -1L, 0, "", "", CardType.ALBUM, 0, 2,
+        false, "https://example.com/first.jpg", children, "12345678",
+        List.of("https://example.com/first.jpg", motion), true, "", "");
+  }
+
+  private static AwemeProfile mixed(String id, String still) {
+    return new AwemeProfile(Platform.DOUYIN, id, MediaType.IMAGE, "", 0, "", "", "",
+        "https://example.com/new-first.jpg", List.of("https://example.com/new-first.jpg", still),
+        List.of("https://example.com/new-first.jpg", "https://example.com/new-motion"),
+        List.of(MediaType.IMAGE, MediaType.VIDEO));
+  }
+
+  @Test public void restoredAlbumWithoutChildrenReacquiresBothSidesOfTheSameSlot() throws Exception {
+    for (String clip : List.of("https://example.com/old.mp4", "https://example.com/opaque")) {
+      var before = album(List.of(slide("12345678#live:2", "https://example.com/old.jpg", clip)), clip);
+      var stored = DownloadTaskEntity.fromTask(new DownloadTask(before));
+      var restored = stored.toTask().getResourceItem();
+      assertEquals(before.downloadUrls(), restored.downloadUrls());
+      var requests = new java.util.concurrent.atomic.AtomicInteger();
+      var factory = new DownloadPayloadFactory((platform, cookie, id) -> {
+        requests.incrementAndGet();
+        assertEquals(Platform.DOUYIN, platform);
+        assertEquals("12345678", id);
+        return mixed(id, "https://example.com/new-second.jpg");
+      });
+      var result = factory.build("", restored);
+      assertEquals("https://example.com/new-second.jpg", result.coverUrlAt(1));
+      assertEquals("https://example.com/new-motion", result.urls().get(1));
+      assertEquals(MediaType.VIDEO, result.mediaTypeAt(1));
+      assertEquals(1, requests.get());
+    }
+  }
+
+  @Test public void missingOrConflictingMotionAddressNeverSuppliesAStaleStill() throws Exception {
+    String clip = "https://example.com/current.mp4";
+    for (String stale : List.of("", "https://example.com/foreign.mp4")) {
+      var child = slide("12345678#live:2", "https://example.com/stale.jpg", stale);
+      var calls = new java.util.concurrent.atomic.AtomicInteger();
+      var factory = new DownloadPayloadFactory((p, c, id) -> {
+        calls.incrementAndGet();
+        return mixed(id, "https://example.com/refreshed.jpg");
+      });
+      var payload = factory.build("", album(List.of(child), clip));
+      assertEquals(1, calls.get());
+      assertEquals("https://example.com/refreshed.jpg", payload.coverUrlAt(1));
+      assertEquals("https://example.com/new-motion", payload.urls().get(1));
+    }
+  }
+
+  @Test public void reconstructedChildCannotPairFirstSlideWithLaterMotion() throws Exception {
+    String clip = "https://example.com/current.mp4";
+    var child = slide("12345678#live:2", "https://example.com/first.jpg", clip);
+    var factory = new DownloadPayloadFactory((p, c, id) -> mixed(id, "https://example.com/second.jpg"));
+    var payload = factory.build("", album(List.of(child), clip));
+    assertEquals("https://example.com/second.jpg", payload.coverUrlAt(1));
+    assertEquals("https://example.com/new-motion", payload.urls().get(1));
+  }
+
+  @Test public void knownLiveChildOutranksOpaqueUrlWithoutAnotherRequest() throws Exception {
+    String clip = "https://example.com/opaque";
+    var album = album(List.of(slide("12345678#live:2", "https://example.com/second.jpg", clip)), clip);
+    var factory = new DownloadPayloadFactory((p, c, id) -> { throw new AssertionError("extra request"); });
+    var result = factory.build("", album);
+    assertEquals(MediaType.VIDEO, result.mediaTypeAt(1));
+    assertEquals("https://example.com/second.jpg", result.coverUrlAt(1));
+    assertEquals(3, result.transferParts().size());
+  }
+
+  @Test public void ordinaryStaticAlbumDoesNotNeedAnotherRequest() throws Exception {
+    var item = album(null, "https://example.com/a.webp?signature=s");
+    var factory = new DownloadPayloadFactory((p, c, id) -> { throw new AssertionError("extra request"); });
+    assertEquals(item.downloadUrls(), factory.build("", item).urls());
+  }
+
+  @Test public void coverOfAnotherWorkIsNeverPairedWithCurrentMotion() throws Exception {
+    var item = album(List.of(slide("999#photo:2", "", "https://example.com/foreign.jpg")),
+        "https://example.com/old.mp4");
+    var factory = new DownloadPayloadFactory((p, c, id) -> mixed(id, "https://example.com/second.jpg"));
+    var result = factory.build("", item);
+    assertEquals("https://example.com/second.jpg", result.coverUrlAt(1));
+    assertEquals("https://example.com/new-motion", result.urls().get(1));
+  }
+
+  @Test public void refreshedOrRestoredLiveLeafAlwaysUsesItsOwnIndex() throws Exception {
+    var factory = new DownloadPayloadFactory((p, c, id) -> mixed(id, "https://example.com/second.jpg"));
+    for (var item : List.of(
+        slide("12345678#live:2", "", "https://example.com/old.mp4"),
+        slide("12345678#live:2", "https://example.com/expired.jpg", ""))) {
+      var result = factory.build("", item);
+      assertEquals(List.of("https://example.com/new-motion"), result.urls());
+      assertEquals("https://example.com/second.jpg", result.coverUrlAt(0));
+    }
+  }
+
+  @Test public void missingOrMismatchedLiveOriginalCannotBecomeACompletedClip() {
+    var item = album(null, "https://example.com/old.mp4");
+    var wrongKind = new AwemeProfile(Platform.DOUYIN, "12345678", MediaType.IMAGE, "", 0,
+        "", "", "", "", List.of("first.jpg", "second.jpg"), List.of("one.jpg", "two.jpg"),
+        List.of(MediaType.IMAGE, MediaType.IMAGE));
+    var wrongPlatform = new AwemeProfile(Platform.TIKTOK, "12345678", MediaType.IMAGE, "", 0,
+        "", "", "", "", List.of("first.jpg", "second.jpg"), List.of("one.jpg", "two.mp4"),
+        List.of(MediaType.IMAGE, MediaType.VIDEO));
+    for (var profile : List.of(wrongKind, wrongPlatform, mixed("999", "other.jpg"),
+        mixed("12345678", ""), mixed("12345678", "https://example.com/new-motion"))) {
+      var factory = new DownloadPayloadFactory((p, c, id) -> profile);
+      assertThrows(IOException.class, () -> factory.build("", item, true));
+    }
+  }
+
+  @Test public void refreshingSelectedVideoCoverDoesNotDownloadTheVideo() throws Exception {
+    var factory = new DownloadPayloadFactory((p, c, id) -> new AwemeProfile(
+        p, id, MediaType.VIDEO, "", 0, "", "", "", "https://example.com/fresh.jpg", List.of(),
+        List.of("https://example.com/video.mp4"), List.of()));
+    var result = factory.build("", slide("12345678#cover", "", "https://example.com/old.jpg"), true);
+    assertEquals(List.of("https://example.com/fresh.jpg"), result.urls());
+    assertEquals(MediaType.IMAGE, result.mediaTypeAt(0));
+  }
+
+  @Test public void restoredLinkMustNotSilentlyShrinkTheAlbumSeenAtParseTime() {
+    var original = new ResourceItem(Platform.DOUYIN, null, 0L, 0, "", "", CardType.ALBUM,
+        0, 3, false, "https://example.com/first.jpg", null, "12345678", List.of(), true, "", "");
+    var factory = new DownloadPayloadFactory((p, c, id) -> mixed(id, "https://example.com/second.jpg"));
+    assertThrows(IOException.class, () -> factory.build("", original));
+  }
 
   @Test
   public void build_imagePostUsesPhotoChildAsCoverForLiveAsset() throws Exception {

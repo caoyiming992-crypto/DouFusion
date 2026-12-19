@@ -125,7 +125,7 @@ public final class FusionActivity extends AppCompatActivity {
           + "\n分享入口探测 " + ((probes & 1) != 0 ? "已注册" : "未注册")
           + " · 评论长按探测 " + ((probes & 2) != 0 ? "已注册" : "未注册"));
     }
-    paragraph("固定适配目标为抖音 40.6.0（400601）ARM64。小米 14 Ultra 真机验收待完成。");
+    paragraph("固定适配目标为抖音 40.6.0（400601）及 41.6.0（410601，试验适配）ARM64。小米 14 Ultra 真机验收待完成。");
     button("授权当前安装的抖音", this::authorize);
     if (prefs.getLong("seen_at", 0) > 0 || enrolled()) {
       button("关闭抖音接入", () -> { BridgeSettings.disable(this); showSettings(); });
@@ -182,7 +182,7 @@ public final class FusionActivity extends AppCompatActivity {
     try {
       PackageInfo info = BridgeSettings.host(this);
       if (!BridgeSettings.compatible(info)) {
-        Toast.makeText(this, "此模块仅对 ARM64 抖音 40.6.0（400601）启用", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, "此模块仅对 ARM64 抖音 40.6.0（400601）及 41.6.0（410601，试验适配）启用", Toast.LENGTH_LONG).show();
         return;
       }
       String signer = BridgeSettings.signer(info);

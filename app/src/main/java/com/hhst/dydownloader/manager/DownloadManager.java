@@ -11,7 +11,6 @@ import com.hhst.dydownloader.fusion.BridgeRequest;
 import com.hhst.dydownloader.fusion.DownloadNotices;
 import com.hhst.dydownloader.fusion.DownloadJob;
 import com.hhst.dydownloader.util.StorageReferenceUtils;
-import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import com.hhst.dydownloader.R;
@@ -39,7 +38,6 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -54,10 +52,13 @@ public class DownloadManager {
   private final AppDatabase database;
   private final OkHttpClient httpClient;
   private final OkHttpClient hookClient;
+  private final MediaDns mediaDns;
   private final ResourceDao resourceDao;
   private final DownloadPayloadFactory payloadFactory = new DownloadPayloadFactory();
   private final DownloadStorage downloadStorage;
   private volatile HttpDownloader activeDownload;
+  // Both service and job drain on the same serial worker. Never hold a task or its media here.
+  private long unvalidatedUntil;
 
   private DownloadManager(Context context) {
     this.context = context.getApplicationContext();
@@ -85,25 +86,12 @@ public class DownloadManager {
                   && (scope == null || !scope.shouldAttachCookie(request.url().toString()))) {
                 request = request.newBuilder().removeHeader("Cookie").build();
               }
-              return chain.proceed(request);
+              return com.hhst.dydownloader.downloader.MediaReadTimeout.observe(chain, chain.proceed(request));
             })
             .build();
+    this.mediaDns = new MediaDns(this.context);
     this.hookClient = httpClient.newBuilder().followRedirects(false).followSslRedirects(false)
-        .dns(hostname -> {
-          List<java.net.InetAddress> safe = new ArrayList<>();
-          for (java.net.InetAddress ip : okhttp3.Dns.SYSTEM.lookup(hostname)) {
-            byte[] bytes = ip.getAddress();
-            boolean uniqueLocal = bytes.length == 16 && (bytes[0] & 0xfe) == 0xfc;
-            boolean sharedCarrier = bytes.length == 4 && bytes[0] == 100
-                && (bytes[1] & 0xc0) == 0x40;
-            if (!(ip.isAnyLocalAddress() || ip.isLoopbackAddress() || ip.isLinkLocalAddress()
-                || ip.isSiteLocalAddress() || ip.isMulticastAddress() || uniqueLocal || sharedCarrier)) {
-              safe.add(ip);
-            }
-          }
-          if (safe.isEmpty()) throw new java.net.UnknownHostException("No public address for " + hostname);
-          return safe;
-        })
+        .dns(mediaDns)
         .addInterceptor(chain -> {
           okhttp3.Request request = chain.request();
           for (int redirect = 0; redirect <= 5; redirect++) {
@@ -144,17 +132,27 @@ public class DownloadManager {
   public static synchronized void cancelNetwork() {
     if (instance == null) return;
     var download = instance.activeDownload;
-    if (download != null) download.cancel();
+    if (download != null) {
+      download.cancel();
+      instance.mediaDns.cancelPending();
+    }
   }
 
-  public void runScheduled(AtomicBoolean stopped, long serviceMs) {
+  public boolean runScheduled(AtomicBoolean stopped, long serviceMs) {
     while (!stopped.get()) {
-      DownloadTask task = DownloadQueue.peekNextQueuedTask();
-      if (task == null) return;
+      DownloadTask task = DownloadQueue.nextForWorker();
+      if (task == null) return true;
+      if (unvalidatedUntil != 0) {
+        if (android.os.SystemClock.elapsedRealtime() < unvalidatedUntil && !hasValidatedNetwork()) {
+          return false;
+        }
+        unvalidatedUntil = 0;
+      }
       task.setJobStopped(stopped::get);
-      if (!downloadTask(task, serviceMs)) return;
+      if (!downloadTask(task, serviceMs)) return false;
       serviceMs = 0;
     }
+    return false;
   }
 
   private boolean downloadTask(DownloadTask task, long serviceMs) {
@@ -172,8 +170,7 @@ public class DownloadManager {
     final BridgeRequest hook = task.getHookRequest();
     var staging = new DownloadStaging(context, task.getKey());
     final Publication publication = new Publication(task, timings, staging);
-    File tempDir = null;
-    boolean committed = false;
+    File copyPlan = null;
     try {
       DownloadQueue.requireActive(task);
       if (item == null) throw new IOException("Empty task");
@@ -187,47 +184,78 @@ public class DownloadManager {
       timings.resolveMs = android.os.SystemClock.elapsedRealtime() - resolveBegin;
       DownloadQueue.requireActive(task);
 
-      tempDir = Files.createTempDirectory(downloadStorage.tempDirectory().toPath(), "item-").toFile();
       String relativeDir = resolveDownloadRelativeDir(item);
-      String baseName = buildFileBaseName(payload.profile(), item) + "_" + tempDir.getName().substring(5);
+      String baseName = buildFileBaseName(payload.profile(), item) + "_"
+          + Long.toUnsignedString(java.util.concurrent.ThreadLocalRandom.current().nextLong());
       HttpDownloader httpDownloader = new HttpDownloader(hook == null ? httpClient : hookClient,
           PlatformRequestContexts.forPlatform(item.platform(), cookie), timings::observe, timings::listener);
+      httpDownloader.enableConcurrentInspection(payload.imagePost() ? payload.urls().size() : 0, timings.parallelProbeNanos::add);
+      publication.transfer = httpDownloader;
+      mediaDns.beginTask();
       activeDownload = httpDownloader;
       DownloadQueue.requireActive(task);
 
       List<DownloadedAsset> assets = payload.imagePost()
-          ? downloadImages(httpDownloader, staging, tempDir, relativeDir, baseName, payload, task, publication)
+          ? downloadImages(httpDownloader, staging, relativeDir, baseName, payload, task, publication)
           : downloadVideo(httpDownloader, staging, relativeDir, baseName, payload, task, publication);
 
+      publication.copies.close();
       if (assets.isEmpty()) throw new IOException("No media files were saved");
       Map<String, AssetDetails> details = publication.details();
       var replaced = new java.util.LinkedHashSet<String>();
       var previous = new LinkedHashMap<String, String>();
+      boolean keep = BridgeSettings.prefs(context).getBoolean("keepOriginals", false);
+      if (keep) {
+        try {
+          copyPlan = com.hhst.dydownloader.util.LibraryOriginals.store(context).checkpoint(
+              details.entrySet().stream().map(e -> {
+                var asset = e.getValue();
+                return new com.hhst.dydownloader.util.OriginalStore.Pending(e.getKey(), asset.bytes(),
+                    asset.video(), asset.staged() == null ? "" : asset.staged().getAbsolutePath());
+              }).toList(), publication.copyEpoch);
+        } catch (IOException unavailable) {
+          BridgeSettings.prefs(context).edit().putString("copyWarning", "副本恢复记录写入失败，请检查存储空间。").apply();
+        }
+      }
       long databaseBegin = android.os.SystemClock.elapsedRealtime();
-      DownloadQueue.completeTask(task,
-          () -> saveWorkToHome(task, payload.profile(), assets, payload.imagePost(), hook, details, replaced, previous));
+      DownloadQueue.completeTask(task, () -> {
+        saveWorkToHome(task, payload.profile(), assets, payload.imagePost(), hook, details, replaced, previous);
+        publication.committed = true;
+        staging.finishPublication();
+      });
       timings.committedAtMs = android.os.SystemClock.elapsedRealtime();
       timings.databaseMs = timings.committedAtMs - databaseBegin;
-      committed = true;
-      staging.finishPublication();
       long retention = System.nanoTime();
-      replaced.removeIf(resourceDao::hasDownloadReference);
-      publication.keepCopies(details, previous, replaced);
-      timings.publishNanos.add(System.nanoTime() - retention);
-      for (String old : replaced) StorageReferenceUtils.delete(context, old);
+      if (!replaced.isEmpty()) replaced.removeIf(resourceDao::hasDownloadReference);
+      if (publication.keepCopies(details, previous, replaced, keep, copyPlan) && copyPlan != null) {
+        com.hhst.dydownloader.util.LibraryOriginals.store(context).finish(copyPlan);
+      }
+      long retained = System.nanoTime() - retention;
+      timings.retainNanos.add(retained);
+      if (!replaced.isEmpty() && !StorageReferenceUtils.deleteOwnedFiles(context, new ArrayList<>(replaced))) {
+        BridgeSettings.prefs(context).edit().putString("copyWarning", "新文件已保存，部分旧文件无法确认归属，未清理。").apply();
+      }
       recordCompletion(task, timings);
     } catch (CancellationException ignored) {
-      resetAfterStop(task);
+      if (!publication.committed) resetAfterStop(task);
     } catch (Exception failure) {
-      if (!DownloadQueue.isActive(task)) {
+      if (publication.committed) {
+        // Room and the public URIs are authoritative even if retention or notification failed.
+        Log.e(TAG, "Post-commit step failed: " + failure.getClass().getSimpleName());
+        BridgeSettings.prefs(context).edit().putString("copyWarning",
+            "原件已保存，后续处理未完成。请检查已保留原件及下载记录。").apply();
+      } else if (!DownloadQueue.isActive(task)) {
         resetAfterStop(task);
-      } else if (isNetworkError(failure) && !hasValidatedNetwork()) {
+      } else if (TransferFailure.isNetworkError(failure) && !hasValidatedNetwork()) {
+        // Coalesce a second wake already queued by the other transport. A validated
+        // network can proceed immediately, and the system retry remains independent.
+        unvalidatedUntil = android.os.SystemClock.elapsedRealtime() + 10_000L;
         task.setError(previousError);
         resetAfterStop(task);
-        DownloadJob.schedule(context);
+        // Leave the current wake unfinished. JobScheduler owns retry backoff.
         return false;
       } else {
-        Log.e(TAG, "Download failed for " + describeTask(task), failure);
+        Log.e(TAG, "Transfer failed: " + failure.getClass().getSimpleName());
         task.setStatus(DownloadTask.Status.FAILED);
         String message = getCompactErrorMessage(failure);
         if (expiredAddress(message)) {
@@ -241,12 +269,15 @@ public class DownloadManager {
       }
     } finally {
       activeDownload = null;
-      if (!committed) publication.rollback();
-      if (committed || !DownloadQueue.contains(task)) staging.remove();
-      if (tempDir != null) {
-        File[] files = tempDir.listFiles();
-        if (files != null) for (File file : files) deleteQuietly(file);
-        deleteQuietly(tempDir);
+      if (!publication.committed && copyPlan != null) {
+        com.hhst.dydownloader.util.LibraryOriginals.store(context).finish(copyPlan);
+      }
+      if (!publication.committed) {
+        publication.copies.close();
+        publication.rollback();
+      } else {
+        DownloadQueue.releaseCompleted(task);
+        staging.remove();
       }
       if (task.getStatus() != DownloadTask.Status.COMPLETED
           && task.getStatus() != DownloadTask.Status.FAILED) DownloadNotices.remove(context, task);
@@ -264,15 +295,6 @@ public class DownloadManager {
   static boolean expiredAddress(String error) {
     return error != null && (error.contains("Download failed: 403")
         || error.contains("Download failed: 404") || error.contains("Download failed: 410"));
-  }
-
-  private static boolean isNetworkError(Throwable failure) {
-    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-      if (cause instanceof java.net.SocketException || cause instanceof java.net.UnknownHostException
-          || cause instanceof java.net.ProtocolException
-          || cause instanceof java.io.InterruptedIOException) return true;
-    }
-    return false;
   }
 
   private boolean hasValidatedNetwork() {
@@ -306,7 +328,7 @@ public class DownloadManager {
         e.getMessage() != null
             ? e.getMessage()
             : context.getString(R.string.download_error_unknown);
-    if (e instanceof AlbumDownloadFailure) return cleanFailureText(message);
+    if (e instanceof TransferFailure) return cleanFailureText(message);
     String className = e.getClass().getSimpleName();
 
     for (Throwable cause = e.getCause(); cause != null && cause.getMessage() != null;
@@ -321,13 +343,6 @@ public class DownloadManager {
     return message.replaceAll("(?i)https?://[^\\s]+", "[媒体地址]");
   }
 
-  private String describeTask(DownloadTask task) {
-    if (task == null || task.getResourceItem() == null) {
-      return "<unknown>";
-    }
-    return task.getResourceItem().key();
-  }
-
   @FunctionalInterface
   interface IndexedTask<T> {
     T run(int index) throws IOException;
@@ -337,6 +352,17 @@ public class DownloadManager {
 
   static <T> List<T> runIndexedTasks(int count, ExecutorService pool, IndexedTask<T> worker)
       throws IOException {
+    return runIndexedTasks(count, pool, false, worker);
+  }
+
+  static <T> List<T> runIndexedTasks(int count, ExecutorService pool, boolean leadWithStills,
+      IndexedTask<T> worker) throws IOException {
+    return runIndexedTasks(count, pool, i -> leadWithStills && count >= 6 && i < 6
+        ? (i < 3 ? 2 * i + 1 : 2 * (i - 3)) : i, worker);
+  }
+
+  private static <T> List<T> runIndexedTasks(int count, ExecutorService pool,
+      java.util.function.IntUnaryOperator order, IndexedTask<T> worker) throws IOException {
     if (count <= 0) {
       return List.of();
     }
@@ -353,7 +379,7 @@ public class DownloadManager {
     boolean success = false;
     try {
       for (int i = 0; i < count; i++) {
-        final int index = i;
+        final int index = order.applyAsInt(i);
         futures.add(completed.submit(() -> new IndexedResult<>(index, worker.run(index))));
       }
       for (int i = 0; i < count; i++) {
@@ -383,69 +409,89 @@ public class DownloadManager {
   }
 
   private record CheckedImage(File file, com.hhst.dydownloader.util.LocalImage.Details metadata) {}
-  private record CheckedMotion(File file,
+  private record CheckedVideo(File file, String mime,
       com.hhst.dydownloader.downloader.PlayableVideo.Dimensions dimensions) {}
   private record AlbumOutcome(DownloadedAsset asset, IOException error) {}
 
   private List<DownloadedAsset> downloadImages(
-      HttpDownloader downloader, DownloadStaging staging, File tempDownloadDir,
+      HttpDownloader downloader, DownloadStaging staging,
       String relativeDir, String baseName, DownloadPayload payload, DownloadTask task,
       Publication publication) throws IOException {
+    // A plain single still has no pairing, worker pool or aggregate progress.
+    if (payload.urls().size() == 1 && payload.mediaTypeAt(0) != MediaType.VIDEO) {
+      try {
+        var image = fetchImage(downloader, staging, task, 0, "image", payload.urls().get(0),
+            value -> { if (value > task.getProgress()) updateProgress(task, value); }, publication, relativeDir, baseName + "_01.jpg");
+        return List.of(new DownloadedAsset(MediaType.IMAGE,
+            publication.image(image, relativeDir, baseName + "_01.jpg"), false));
+      } catch (IOException failure) {
+        DownloadQueue.requireActive(task);
+        throw new TransferFailure("图集第 1 项保存失败 · " + getCompactErrorMessage(failure),
+            List.of(failure));
+      }
+    }
     var parts = payload.transferParts();
     var progress = new AlbumProgress(parts.size(), value -> updateProgress(task, value));
-    var completedLiveParts = new java.util.concurrent.atomic.AtomicIntegerArray(payload.urls().size());
-    var motionFiles = new SavedMotion[payload.urls().size()];
-    var stillFiles = new SavedStill[payload.urls().size()];
+    // Only slides with a distinct cover have a paired motion resource.
+    int slots = parts.size() > payload.urls().size() ? payload.urls().size() : 0;
+    var pairs = new ArrayList<SingleLive<CheckedImage>>(slots);
+    for (int i = 0; i < slots; i++) {
+      pairs.add(payload.coverUrlAt(i).isEmpty() ? null : new SingleLive<>());
+    }
+    var motionFiles = slots == 0 ? null : new SavedMotion[slots];
+    var stillFiles = slots == 0 ? null : new String[slots];
     int workers = Math.min(parts.size(), BridgeSettings.concurrency(context));
-    ExecutorService pool = workers > 1 ? Executors.newFixedThreadPool(workers) : null;
+    var pipeline = new AlbumPipeline(workers, parts.size());
+    publication.pipeline = pipeline;
     try {
-      var outcomes = runIndexedTasks(parts.size(), pool, partIndex -> {
+      boolean leadWithStills = workers == 4 && parts.size() == 2 * payload.urls().size();
+      IndexedTask<AlbumOutcome> worker = partIndex -> {
         DownloadQueue.requireActive(task);
         var part = parts.get(partIndex);
         int index = part.slide();
-        String name = baseName + "_" + String.format(Locale.ROOT, "%02d", index + 1);
+        String name = StoragePathUtils.albumBase(baseName, index);
         java.util.function.IntConsumer onProgress = p -> progress.update(partIndex, p);
         try {
           if (payload.mediaTypeAt(index) != MediaType.VIDEO) {
             CheckedImage image = fetchImage(downloader, staging, task, index, "image",
-                payload.urls().get(index), onProgress, publication);
+                payload.urls().get(index), onProgress, publication, relativeDir, name + ".jpg");
             return new AlbumOutcome(new DownloadedAsset(MediaType.IMAGE,
                 publication.image(image, relativeDir, name + ".jpg"), false), null);
           }
           String cover = payload.coverUrlAt(index);
+          var pair = slots > 0 ? pairs.get(index) : null;
           if (part.still()) {
-            var still = fetchImage(downloader, staging, task, index, "still", cover, onProgress, publication);
-            stillFiles[index] = new SavedStill(still,
-                publication.image(still, relativeDir, name + "_original.jpg"));
+            var still = fetchImage(downloader, staging, task, index, "still", cover, onProgress, publication,
+                relativeDir, name + "_original.jpg");
+            if (pair != null) {
+              pair.still = still;
+              publication.packWhenReady(pair, relativeDir, name);
+            }
+            stillFiles[index] = publication.image(still, relativeDir, name + "_original.jpg");
           } else {
-            if (cover.isEmpty() && task.getHookRequest() != null) {
-              throw new IOException("Live photo original still missing");
-            }
-            CheckedMotion motion = downloadMotionClip(downloader, staging, index, payload.urls().get(index),
-                task, onProgress, publication);
             if (cover.isEmpty()) {
-              return new AlbumOutcome(new DownloadedAsset(MediaType.VIDEO,
-                  publication.storeVideo(motion.file(), relativeDir, name + "_motion.mp4",
-                      motion.dimensions()), false), null);
+              throw new IOException("缺少对应的实况静态原图");
             }
-            motionFiles[index] = saveMotion(motion, relativeDir, name, publication);
+            CheckedVideo motion = downloadMotionClip(downloader, staging, index, payload.urls().get(index),
+                task, onProgress, publication, relativeDir, name + "_motion.mp4");
+            motionFiles[index] = saveMotion(motion, relativeDir, name, publication, pair);
           }
-          // Publish on the existing bounded workers. Only the second completed half packs the pair.
-          DownloadedAsset saved = completedLiveParts.incrementAndGet(index) == 2
-              ? publishMotionPhoto(motionFiles[index], stillFiles[index], new File(tempDownloadDir, name + ".jpg"),
-                  relativeDir, publication) : null;
-          return new AlbumOutcome(saved, null);
+          return new AlbumOutcome(null, null);
         } catch (IOException failed) {
           DownloadQueue.requireActive(task);
           return new AlbumOutcome(null, new IOException(
               "图集第 " + (index + 1) + " 项" + (part.still() ? "静态原图" : "") + "保存失败", failed));
         }
-      });
+      };
+      // Give the longest dependency chain (still + clip -> pack -> publish)
+      // the first slots. The result array remains in the original slide order.
+      var outcomes = slots > 0 && parts.size() < 2 * slots && workers < parts.size()
+          ? runIndexedTasks(parts.size(), pipeline.executor(),
+              AlbumPipeline.pairsFirst(parts.size(), workers, i -> parts.get(i).still()), worker)
+          : runIndexedTasks(parts.size(), pipeline.executor(), leadWithStills, worker);
 
-      var assets = new ArrayList<DownloadedAsset>(payload.urls().size());
       var failures = new ArrayList<IOException>();
       for (var result : outcomes) {
-        if (result.asset() != null) assets.add(result.asset());
         if (result.error() != null) failures.add(result.error());
       }
       if (!failures.isEmpty()) {
@@ -454,111 +500,85 @@ public class DownloadManager {
         for (IOException error : failures) {
           detail.append("\n").append(getCompactErrorMessage(error));
         }
-        throw new AlbumDownloadFailure(detail.toString(), failures);
+        throw new TransferFailure(detail.toString(), failures);
+      }
+      var assets = new ArrayList<DownloadedAsset>(payload.urls().size());
+      for (int i = 0; i < parts.size(); i++) {
+        var part = parts.get(i);
+        if (part.still()) continue;
+        int index = part.slide();
+        var asset = outcomes.get(i).asset();
+        if (asset != null) {
+          assets.add(asset);
+          continue;
+        }
+        var pair = pairs.get(index);
+        var still = stillFiles[index];
+        var video = motionFiles[index];
+        String packed;
+        try {
+          packed = pair.await();
+        } catch (IOException failure) {
+          throw new IOException("图集第 " + (index + 1) + " 项实况保存失败", failure);
+        }
+        if (packed == null && video.pack()) throw new IOException("实况静态原图和动态原件未配对");
+        assets.add(liveAsset(packed == null ? "" : packed, still, video.uri()));
       }
       return assets;
     } catch (IOException | RuntimeException failure) {
       downloader.cancel();
       throw failure;
     } finally {
-      if (pool != null) pool.shutdownNow();
-    }
-  }
-
-  private static final class AlbumDownloadFailure extends IOException {
-    AlbumDownloadFailure(String message, List<IOException> failures) {
-      super(message, failures.get(0));
-      for (int index = 1; index < failures.size(); index++) addSuppressed(failures.get(index));
+      pipeline.finish();
     }
   }
 
   private CheckedImage fetchImage(HttpDownloader downloader, DownloadStaging staging,
       DownloadTask task, int index, String role, String primary, java.util.function.IntConsumer progress,
-      Publication publication) throws IOException {
+      Publication publication, String relative, String filename) throws IOException {
     var sources = new java.util.LinkedHashSet<String>();
     sources.add(primary);
     if (task.getHookRequest() != null) sources.addAll(task.getHookRequest().assets().get(index).stillMirrors());
-    var candidates = new ArrayList<>(sources);
-    if (candidates.size() > 1) {
-      candidates.sort(java.util.Comparator.comparing(url -> !staging.asset(index + "-" + role, url).isFile()));
-    }
+    String slot = index + "-" + role;
     IOException last = null;
-    for (String source : candidates) {
-      File file = staging.asset(index + "-" + role, source);
+    for (String source : staging.preferStaged(slot, sources)) {
+      File file = staging.asset(slot, source);
       DownloadQueue.requireActive(task);
       try {
-        fetchAsset(downloader, source, file, progress, HttpDownloader.ExpectedContent.IMAGE);
+        publication.fetch(downloader, source, file, progress, HttpDownloader.ExpectedContent.IMAGE,
+            relative, filename);
         return publication.checkImage(file);
       } catch (IOException failed) {
-        if (last == null) last = failed;
-        else last.addSuppressed(failed);
+        publication.copies.discard(file, failed);
+        last = TransferFailure.combine(last, failed);
       }
     }
     throw last;
   }
 
-  private static void fetchAsset(HttpDownloader downloader, String url, File file,
-      java.util.function.IntConsumer progress, HttpDownloader.ExpectedContent type) throws IOException {
-    if (file.isFile() && file.length() > 0) {
-      progress.accept(100);
-      return;
-    }
-    downloader.downloadResumable(url, file, (p, bytes, total) -> progress.accept(p), type);
-  }
+  private record SavedMotion(String uri, boolean pack) {}
 
-  private static final class MotionPackingException extends IOException {
-    MotionPackingException(IOException cause) { super(cause); }
-  }
-
-  private record SavedStill(CheckedImage image, String uri) {}
-  private record SavedMotion(File file, String uri, boolean pack) {}
-
-  private SavedMotion saveMotion(CheckedMotion motion, String relative, String name,
-      Publication publication) throws IOException {
-    boolean pack = BridgeSettings.motionPhoto(context);
+  private SavedMotion saveMotion(CheckedVideo motion, String relative, String name,
+      Publication publication, SingleLive<CheckedImage> pair) throws IOException {
     var dimensions = motion.dimensions();
-    if (pack && dimensions == null) {
-      try {
-        dimensions = publication.verifyVideo(motion.file());
-      } catch (IOException unsupported) {
-        pack = false; // Keep both raw parts if the device cannot decode this clip.
-      }
+    boolean pack = dimensions != null && BridgeSettings.motionPhoto(context);
+    if (pair != null && pack) {
+      pair.clip = motion.file();
+      publication.packWhenReady(pair, relative, name);
     }
-    String uri = publication.storeVideo(motion.file(), relative, name + "_motion.mp4", dimensions);
-    return new SavedMotion(motion.file(), uri, pack);
+    String uri = publication.storeVideo(motion, relative, name + "_motion.mp4");
+    return new SavedMotion(uri, pack);
   }
 
-  private DownloadedAsset publishMotionPhoto(SavedMotion video, SavedStill still, File motion,
-      String relativeDir, Publication publication) throws IOException {
-    String packed = "";
-    if (video.pack()) {
-      if ("image/jpeg".equals(still.image().metadata().mimeType())) {
-        try {
-          packed = publication.motionPhoto(still.image(), video.file(), relativeDir, motion.getName());
-        } catch (MotionPackingException unsupported) {
-          Log.w(TAG, "Motion Photo encoding unavailable", unsupported.getCause());
-        }
-      } else {
-        long pack = System.nanoTime();
-        try {
-          MotionPhotoWriter.write(still.image().file(), video.file(), motion);
-        } catch (IOException | IllegalArgumentException unsupported) {
-          Log.w(TAG, "Motion Photo encoding unavailable", unsupported);
-          return new DownloadedAsset(MediaType.IMAGE, still.uri(), true, "", video.uri());
-        } finally {
-          publication.timings.motionNanos.add(System.nanoTime() - pack);
-        }
-        packed = publication.image(publication.checkImage(motion), relativeDir, motion.getName());
-      }
-    }
+  private static DownloadedAsset liveAsset(String packed, String still, String motion) {
     return packed.isEmpty()
-        ? new DownloadedAsset(MediaType.IMAGE, still.uri(), true, "", video.uri())
-        : new DownloadedAsset(MediaType.IMAGE, packed, true, still.uri(), video.uri());
+        ? new DownloadedAsset(MediaType.IMAGE, still, true, "", motion)
+        : new DownloadedAsset(MediaType.IMAGE, packed, true, still, motion);
   }
 
-  private CheckedMotion downloadMotionClip(HttpDownloader downloader, DownloadStaging staging, int index,
+  private CheckedVideo downloadMotionClip(HttpDownloader downloader, DownloadStaging staging, int index,
       String primary, DownloadTask task, java.util.function.IntConsumer progress,
-      Publication publication) throws IOException {
+      Publication publication, String relative, String filename) throws IOException {
     var sources = new java.util.LinkedHashSet<String>();
     sources.add(primary);
     if (task.getHookRequest() != null) {
@@ -566,27 +586,25 @@ public class DownloadManager {
         sources.add(com.xposed.douyinhelper.util.UrlParser.INSTANCE.rewritePlayPath(mirror));
       }
     }
-    var ordered = new ArrayList<>(sources);
-    ordered.sort(java.util.Comparator.comparing(url -> !staging.asset(index + "-motion", url).isFile()));
+    String slot = index + "-motion";
     IOException last = null;
-    for (String source : ordered) {
+    for (String source : staging.preferStaged(slot, sources)) {
       DownloadQueue.requireActive(task);
-      File file = staging.asset(index + "-motion", source);
+      File file = staging.asset(slot, source);
       try {
-        if (task.getHookRequest() == null) {
-          fetchAsset(downloader, source, file, progress, HttpDownloader.ExpectedContent.VIDEO);
-          return new CheckedMotion(file, null);
-        }
-        fetchAsset(downloader, source, file, progress, HttpDownloader.ExpectedContent.PLAYABLE_VIDEO);
+        boolean allowRaw = task.getHookRequest() == null;
+        publication.fetch(downloader, source, file, progress, allowRaw
+            ? HttpDownloader.ExpectedContent.VIDEO : HttpDownloader.ExpectedContent.PLAYABLE_VIDEO,
+            relative, filename);
         try {
-          return new CheckedMotion(file, publication.verifyVideo(file));
+          return publication.verifyVideo(file, allowRaw);
         } catch (IOException unreadable) {
           deleteQuietly(file);
           throw unreadable;
         }
       } catch (IOException failure) {
-        if (last == null) last = failure;
-        else last.addSuppressed(failure);
+        publication.copies.discard(file, failure);
+        last = TransferFailure.combine(last, failure);
       }
     }
     throw last;
@@ -607,17 +625,18 @@ public class DownloadManager {
     for (String url : candidates) {
       DownloadQueue.requireActive(task);
       File file = staging.asset("video", url);
-      com.hhst.dydownloader.downloader.PlayableVideo.Dimensions dimensions;
+      CheckedVideo video;
       try {
-        fetchAsset(downloader, url, file, p -> updateProgress(task, p),
-            HttpDownloader.ExpectedContent.PLAYABLE_VIDEO);
-        dimensions = publication.verifyVideo(file);
+        publication.fetch(downloader, url, file, p -> updateProgress(task, p),
+            HttpDownloader.ExpectedContent.PLAYABLE_VIDEO, relativeDir, baseName + ".mp4");
+        video = publication.verifyVideo(file, false);
       } catch (IOException failure) {
+        publication.copies.discard(file, failure);
         deleteQuietly(file);
-        last = failure;
+        last = TransferFailure.combine(last, failure);
         continue;
       }
-      String mediaReference = publication.storeVideo(file, relativeDir, baseName + ".mp4", dimensions);
+      String mediaReference = publication.storeVideo(video, relativeDir, baseName + ".mp4");
       return List.of(new DownloadedAsset(MediaType.VIDEO, mediaReference, false));
     }
     if (last != null) throw last;
@@ -660,13 +679,16 @@ public class DownloadManager {
         profile != null && profile.createTime() > 0
             ? profile.createTime() * 1000L
             : item != null ? item.createTime() : 0L;
+    String template = AppPrefs.getFileNameTemplate(context);
     String expanded =
         StoragePathUtils.expandFileNameTemplate(
-            AppPrefs.getFileNameTemplate(context),
-            resolveAuthorNickname(profile, item),
+            template,
+            template != null && template.contains("{author}") ? resolveAuthorNickname(profile, item) : "",
             desc,
-            new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(createTime)),
-            SourceKeyUtils.baseOf(item != null ? item.sourceKey() : ""));
+            template != null && template.contains("{date}")
+                ? new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(createTime)) : "",
+            template != null && template.contains("{id}")
+                ? SourceKeyUtils.baseOf(item != null ? item.sourceKey() : "") : "");
     String normalized = StoragePathUtils.sanitizeSegment(expanded, genericName);
     if (normalized.isEmpty()) {
       normalized = genericName;
@@ -699,9 +721,8 @@ public class DownloadManager {
         () -> {
           Platform platform = resolvePlatform(item, profile);
           long now = System.currentTimeMillis();
-          boolean isSinglePhotoLeaf = imagePost && SourceKeyUtils.photoIndex(item.sourceKey()) >= 0;
-          boolean isSingleLiveLeaf = imagePost && SourceKeyUtils.liveIndex(item.sourceKey()) >= 0;
-          boolean isSingleImageLeaf = isSinglePhotoLeaf || isSingleLiveLeaf;
+          int leaf = imagePost ? SourceKeyUtils.imageLeafIndex(item.sourceKey()) : -1;
+          boolean isSingleImageLeaf = leaf >= 0;
           boolean isVideoCoverLeaf = isVideoCover(item.sourceKey());
           String normalizedSourceKey = SourceKeyUtils.baseOf(item.sourceKey());
           if (normalizedSourceKey.isBlank() && item.sourceKey() != null) {
@@ -750,6 +771,7 @@ public class DownloadManager {
             root.authorNickname = authorNickname;
             root.authorSecUserId = authorSecUserId;
             rootId = resourceDao.insert(root);
+            root.id = rootId;
           } else {
             rootId = root.id;
             root.platform = platform;
@@ -768,100 +790,110 @@ public class DownloadManager {
             if (root.downloadPath == null || root.downloadPath.isBlank()) {
               root.downloadPath = assets.get(0).mediaReference();
             }
-            resourceDao.update(root);
           }
 
           if (previousRootReference != null && !previousRootReference.isBlank()) {
             replaced.add(previousRootReference);
           }
           var oldSlots = new LinkedHashMap<String, String>();
+          String leafKey = isSingleImageLeaf
+              ? composeChildSourceKey(normalizedSourceKey, imageMarker(assets.get(0)), leaf + 1) : null;
           if (replacing) {
+            var replacement = imagePost && !isVideoCoverLeaf
+                ? new AlbumReplacement(normalizedSourceKey, leaf, assets.size(), i -> assets.get(i).livePhoto())
+                : null;
             for (ResourceEntity old : resourceDao.getByParentId(rootId)) {
               if (old.downloadPath == null || old.downloadPath.isBlank()) continue;
+              if (replacement != null && replacement.obsoletePrimary(old.sourceKey, leafKey)) {
+                resourceDao.deleteById(old.id);
+              }
               replaced.add(old.downloadPath);
               if (old.sourceKey != null) oldSlots.put(old.sourceKey, old.downloadPath);
             }
           }
 
+          List<ResourceEntity> freshChildren = null;
           if (isSingleImageLeaf) {
             DownloadedAsset primaryAsset = assets.get(0);
             upsertSingleImageChild(
                 rootId,
                 platform,
-                item.sourceKey(),
+                leafKey,
                 thumb,
                 primaryAsset.mediaReference(),
                 primaryAsset.mediaType(),
                 now);
-            int index = Math.max(1, SourceKeyUtils.imageLeafIndex(item.sourceKey()) + 1);
+            int index = leaf + 1;
             if (primaryAsset.livePhoto()) {
               upsertOriginal(rootId, platform, normalizedSourceKey, CardType.PHOTO,
                   index, primaryAsset.originalStill(), now);
               upsertOriginal(rootId, platform, normalizedSourceKey, CardType.VIDEO,
                   index, primaryAsset.originalMotion(), now);
             }
-          } else if (isVideoCoverLeaf) {
-            upsertVideoAsset(
-                rootId, platform, normalizedSourceKey, CardType.PHOTO,
-                thumb, assets.get(0).mediaReference(), now);
-          } else if (imagePost) {
-            replaceChildren(rootId, platform, normalizedSourceKey, assets, now);
+          } else if (imagePost && !isVideoCoverLeaf) {
+            if (replacing) resourceDao.deleteByParentId(rootId);
+            freshChildren = albumChildren(rootId, platform, normalizedSourceKey, assets, now);
           } else {
-            DownloadedAsset videoAsset = assets.get(0);
-            upsertVideoAsset(
-                rootId, platform, normalizedSourceKey, CardType.VIDEO,
-                thumb, videoAsset.mediaReference(), now);
+            CardType type = isVideoCoverLeaf ? CardType.PHOTO : CardType.VIDEO;
+            ResourceEntity child = videoChild(rootId, platform, normalizedSourceKey, type, thumb,
+                assets.get(0).mediaReference(), now, replacing);
+            // A new parent cannot have other children. Insert the complete row once.
+            if (!replacing) freshChildren = List.of(child);
+            else if (child.id == 0) resourceDao.insert(child);
+            else resourceDao.update(child);
           }
 
-          ResourceEntity updatedRoot = resourceDao.getById(rootId);
-          if (updatedRoot != null) {
-            var children = resourceDao.getByParentId(rootId);
-            syncRootAfterSave(updatedRoot, rootType, title, thumb, assets.get(0).mediaReference(), now,
-                imagePost, children);
-            updatedRoot.origin = hook == null ? "link" : hook.commentId().isEmpty() ? "hook" : "comment";
-            if (imagePost) updatedRoot.origin += ":original";
-            updatedRoot.publishedAt = hook != null ? hook.publishedAt()
-                : profile != null ? timestampMillis(profile.createTime()) : timestampMillis(item.createTime());
-            updatedRoot.firstDownloadedAt = updatedRoot.firstDownloadedAt > 0
-                ? updatedRoot.firstDownloadedAt : now;
-            if (hook != null) {
-              if (!hook.avatar().isBlank()) updatedRoot.avatar = hook.avatar();
-              if (hook.authorId().equals(updatedRoot.authorSecUserId) && !hook.publicId().isBlank()) {
-                updatedRoot.authorPublicId = hook.publicId();
-              }
+          var children = freshChildren != null ? freshChildren : resourceDao.getByParentId(rootId);
+          syncRootAfterSave(root, rootType, title, thumb, assets.get(0).mediaReference(), now,
+              imagePost && !isVideoCoverLeaf, children);
+          root.origin = hook == null ? "link" : hook.commentId().isEmpty() ? "hook" : "comment";
+          if (imagePost) root.origin += ":original";
+          root.publishedAt = hook != null ? hook.publishedAt()
+              : profile != null ? timestampMillis(profile.createTime()) : timestampMillis(item.createTime());
+          root.firstDownloadedAt = root.firstDownloadedAt > 0
+              ? root.firstDownloadedAt : now;
+          if (hook != null) {
+            if (!hook.avatar().isBlank()) root.avatar = hook.avatar();
+            if (hook.authorId().equals(root.authorSecUserId) && !hook.publicId().isBlank()) {
+              root.authorPublicId = hook.publicId();
             }
-            if (!isSingleImageLeaf || expectedChildren >= updatedRoot.childrenNum) {
-              boolean live = assets.stream().anyMatch(DownloadedAsset::livePhoto);
-              updatedRoot.mediaKind = hook != null ? hook.mediaKind() : !imagePost ? "video"
-                  : expectedChildren > 1 ? live ? "mixed" : "album" : live ? "live" : "image";
-            }
-            long size = 0L;
-            replaced.remove(updatedRoot.downloadPath);
-            for (ResourceEntity child : children) {
-              replaced.remove(child.downloadPath);
-              AssetDetails meta = details.get(child.downloadPath);
-              if (meta != null) {
-                String old = oldSlots.get(child.sourceKey);
-                if (old == null && oldSlots.isEmpty() && children.size() == 1) old = previousRootReference;
-                if (old != null) previous.put(child.downloadPath, old);
-                child.sizeBytes = meta.bytes();
-                child.width = meta.width();
-                child.height = meta.height();
-                child.origin = updatedRoot.origin;
-                child.publishedAt = updatedRoot.publishedAt;
-                child.firstDownloadedAt = child.firstDownloadedAt > 0 ? child.firstDownloadedAt : now;
-                resourceDao.update(child);
-              }
-              size += child.sizeBytes;
-            }
-            updatedRoot.sizeBytes = size;
-            AssetDetails primary = details.get(updatedRoot.downloadPath);
-            if (primary != null) {
-              updatedRoot.width = primary.width();
-              updatedRoot.height = primary.height();
-            }
-            resourceDao.update(updatedRoot);
+            root.mediaKind = hook.mediaKind();
+          } else if (!imagePost || (isVideoCoverLeaf && children.stream().anyMatch(c -> c.type == CardType.VIDEO))) {
+            root.mediaKind = "video";
+          } else {
+            boolean live = isSingleImageLeaf
+                ? children.stream().anyMatch(c -> SourceKeyUtils.liveIndex(c.sourceKey) >= 0
+                    || SourceKeyUtils.markerIndex(c.sourceKey, "#motion-original:") >= 0)
+                : assets.stream().anyMatch(DownloadedAsset::livePhoto);
+            root.mediaKind = root.childrenNum > 1 ? live ? "mixed" : "album" : live ? "live" : "image";
           }
+          long size = 0L;
+          replaced.remove(root.downloadPath);
+          for (ResourceEntity child : children) {
+            replaced.remove(child.downloadPath);
+            AssetDetails meta = details.get(child.downloadPath);
+            if (meta != null) {
+              String old = oldSlots.get(child.sourceKey);
+              if (old == null && oldSlots.isEmpty() && children.size() == 1) old = previousRootReference;
+              if (old != null) previous.put(child.downloadPath, old);
+              child.sizeBytes = meta.bytes();
+              child.width = meta.width();
+              child.height = meta.height();
+              child.origin = root.origin;
+              child.publishedAt = root.publishedAt;
+              child.firstDownloadedAt = child.firstDownloadedAt > 0 ? child.firstDownloadedAt : now;
+              if (freshChildren == null) resourceDao.update(child);
+            }
+            size += child.sizeBytes;
+          }
+          if (freshChildren != null) resourceDao.insertAlbumChildren(freshChildren);
+          root.sizeBytes = size;
+          AssetDetails primary = details.get(root.downloadPath);
+          if (primary != null) {
+            root.width = primary.width();
+            root.height = primary.height();
+          }
+          resourceDao.update(root);
           DownloadTask finished = task.copy();
           finished.setStatus(DownloadTask.Status.COMPLETED);
           finished.setProgress(100);
@@ -932,21 +964,20 @@ public class DownloadManager {
     return sourceKey != null && sourceKey.endsWith("#cover");
   }
 
-  private void upsertVideoAsset(
+  private ResourceEntity videoChild(
       long rootId,
       Platform platform,
       String rootSourceKey,
       CardType type,
       String thumb,
       String reference,
-      long now) {
+      long now, boolean replacing) {
     String safeRootSourceKey = rootSourceKey == null ? "" : rootSourceKey.trim();
     String sourceKey =
         safeRootSourceKey.isBlank()
             ? ""
             : safeRootSourceKey + (type == CardType.VIDEO ? "#video" : "#cover");
-    ResourceEntity child =
-        sourceKey.isBlank()
+    ResourceEntity child = !replacing ? null : sourceKey.isBlank()
             ? resourceDao.getByParentId(rootId).stream()
                 .filter(existing -> existing.type == type)
                 .findFirst()
@@ -971,20 +1002,20 @@ public class DownloadManager {
     }
     child.thumbnailUrl = thumb;
     child.downloadPath = reference;
-    if (child.id == 0) {
-      resourceDao.insert(child);
-    } else {
-      resourceDao.update(child);
-    }
+    return child;
   }
 
-  private void replaceChildren(
+  private static String imageMarker(DownloadedAsset asset) {
+    return asset.livePhoto() && !asset.originalStill().isBlank() ? "#live:" : "#photo:";
+  }
+
+  private List<ResourceEntity> albumChildren(
       long rootId,
       Platform platform,
       String rootSourceKey,
       List<DownloadedAsset> assets,
       long now) {
-    resourceDao.deleteByParentId(rootId);
+    var rows = new ArrayList<ResourceEntity>(assets.size());
     for (int i = 0; i < assets.size(); i++) {
       DownloadedAsset asset = assets.get(i);
       if (asset == null || asset.mediaReference().isBlank()) {
@@ -992,9 +1023,8 @@ public class DownloadManager {
       }
       int index = i + 1;
       CardType childType = asset.mediaType() == MediaType.VIDEO ? CardType.VIDEO : CardType.PHOTO;
-      String marker = asset.livePhoto() && asset.originalStill().isBlank() ? "#photo:"
-          : asset.livePhoto() ? "#live:" : asset.mediaType() == MediaType.VIDEO ? "#clip:" : "#photo:";
-      insertMediaChild(
+      String marker = imageMarker(asset);
+      rows.add(mediaChild(
           rootId,
           platform,
           childType,
@@ -1002,14 +1032,17 @@ public class DownloadManager {
           asset.mediaReference(),
           context.getString(R.string.download_child_photo, index),
           composeChildSourceKey(rootSourceKey, marker, index),
-          now);
+          now));
       if (!asset.originalStill().isBlank()) {
-        upsertOriginal(rootId, platform, rootSourceKey, CardType.PHOTO, index, asset.originalStill(), now);
+        rows.add(mediaChild(rootId, platform, CardType.PHOTO, "", asset.originalStill(),
+            "实况原始静态图", composeChildSourceKey(rootSourceKey, "#still-original:", index), now));
       }
       if (!asset.originalMotion().isBlank()) {
-        upsertOriginal(rootId, platform, rootSourceKey, CardType.VIDEO, index, asset.originalMotion(), now);
+        rows.add(mediaChild(rootId, platform, CardType.VIDEO, "", asset.originalMotion(),
+            "实况原始动态片段", composeChildSourceKey(rootSourceKey, "#motion-original:", index), now));
       }
     }
+    return rows;
   }
 
   private void upsertOriginal(long rootId, Platform platform, String rootKey, CardType type,
@@ -1018,8 +1051,8 @@ public class DownloadManager {
     String key = composeChildSourceKey(rootKey, still ? "#still-original:" : "#motion-original:", index);
     ResourceEntity previous = resourceDao.getByParentIdAndSourceKey(rootId, platform, key);
     if (previous == null) {
-      if (!path.isBlank()) insertMediaChild(rootId, platform, type, "", path,
-          still ? "实况原始静态图" : "实况原始动态片段", key, now);
+      if (!path.isBlank()) resourceDao.insert(mediaChild(rootId, platform, type, "", path,
+          still ? "实况原始静态图" : "实况原始动态片段", key, now));
     } else if (path.isBlank()) {
       resourceDao.deleteById(previous.id);
     } else {
@@ -1082,7 +1115,7 @@ public class DownloadManager {
     return Math.max(1, count);
   }
 
-  private void insertMediaChild(
+  private ResourceEntity mediaChild(
       long rootId,
       Platform platform,
       CardType type,
@@ -1091,16 +1124,13 @@ public class DownloadManager {
       String text,
       String sourceKey,
       long now) {
-    if (reference == null || reference.isBlank()) {
-      return;
-    }
     ResourceEntity child =
         new ResourceEntity(
             platform, rootId, type.getIconResId(), text, type, now, 0, true);
     child.thumbnailUrl = thumb;
     child.downloadPath = reference;
     child.sourceKey = sourceKey;
-    resourceDao.insert(child);
+    return child;
   }
 
   private String composeChildSourceKey(String rootSourceKey, String marker, int number) {
@@ -1137,13 +1167,67 @@ public class DownloadManager {
 
   private record AssetDetails(long bytes, int width, int height, File staged, boolean video) {}
 
+  private final VerifiedMedia<com.hhst.dydownloader.util.LocalImage.Details> verifiedImages = new VerifiedMedia<>();
+  private final VerifiedMedia<com.hhst.dydownloader.downloader.PlayableVideo.Dimensions> verifiedVideos = new VerifiedMedia<>();
+
   private final class Publication {
+    private HttpDownloader transfer;
+    private AlbumPipeline pipeline;
+    private final AtomicBoolean prepareVideo = new AtomicBoolean();
+    private final PendingCopies<File, DownloadStorage.Draft> copies = new PendingCopies<>();
+
+    void fetch(HttpDownloader client, String source, File file, java.util.function.IntConsumer progress,
+        HttpDownloader.ExpectedContent type, String relative, String filename) throws IOException {
+      AlbumPipeline.Stage<Void> request = () -> {
+        DownloadQueue.requireActive(task);
+        if (file.isFile() && file.length() > 0) {
+          progress.accept(100);
+          return null;
+        }
+        client.downloadResumable(source, file, new HttpDownloader.ProgressCallback() {
+          @Override public void onProgress(int p, long received, long total) {
+            progress.accept(p);
+          }
+
+          @Override public void onSignature(byte[] prefix) {
+            String mime = type == HttpDownloader.ExpectedContent.IMAGE
+                ? HttpDownloader.imageMime(prefix)
+                : quickTime(prefix) ? "video/quicktime" : "video/mp4";
+            if (mime.isEmpty()) return;
+            copies.start(file, () -> {
+              DownloadQueue.requireActive(task);
+              var draft = downloadStorage.reserve(relative, PublicationFormat.filename(filename, mime), mime,
+                  BridgeSettings.gallery(context), staging::recordPublication, timings);
+              if (type == HttpDownloader.ExpectedContent.PLAYABLE_VIDEO
+                  && prepareVideo.compareAndSet(false, true)) {
+                com.hhst.dydownloader.downloader.PlayableVideo.prepareDecoders();
+              }
+              return draft;
+            });
+          }
+
+          @Override public void onStaged(File staged) {
+            copies.fill(staged, row -> row.copy(staged, () -> DownloadQueue.requireActive(task)));
+          }
+        }, type);
+        return null;
+      };
+      if (pipeline == null) request.run();
+      else pipeline.fetch(request);
+    }
+
+    private static boolean quickTime(byte[] header) {
+      return header.length >= 12 && header[8] == 'q' && header[9] == 't'
+          && header[10] == ' ' && header[11] == ' ';
+    }
+
     private final DownloadTask task;
     private final DownloadTimings timings;
     private final DownloadStaging staging;
     private final Map<String, AssetDetails> assets = new LinkedHashMap<>();
     private final AlbumImageChecks images = new AlbumImageChecks();
     private final long copyEpoch = com.hhst.dydownloader.util.LibraryOriginals.generation();
+    private boolean committed;
     private boolean closed;
 
     Publication(DownloadTask task, DownloadTimings timings, DownloadStaging staging) {
@@ -1152,10 +1236,22 @@ public class DownloadManager {
       this.staging = staging;
     }
 
-    com.hhst.dydownloader.downloader.PlayableVideo.Dimensions verifyVideo(File file) throws IOException {
+    CheckedVideo verifyVideo(File file, boolean allowRaw) throws IOException {
       long start = System.nanoTime();
       try {
-        return com.hhst.dydownloader.downloader.PlayableVideo.verify(file);
+        // The first frame can be valid in a truncated fast-start movie.
+        String mime = com.hhst.dydownloader.downloader.IsoMediaStructure.verify(file);
+        if (allowRaw && !BridgeSettings.motionPhoto(context)) return new CheckedVideo(file, mime, null);
+        var dimensions = transfer.takeVideo(file);
+        try {
+          var size = verifiedVideos.inspect(transfer.takeFingerprint(file),
+              () -> dimensions == null ? com.hhst.dydownloader.downloader.PlayableVideo.verify(file) : dimensions);
+          return new CheckedVideo(file, mime, size);
+        } catch (IOException unsupported) {
+          if (!allowRaw || unsupported instanceof java.io.InterruptedIOException) throw unsupported;
+          // A complete clip may still require a codec unavailable on this device.
+          return new CheckedVideo(file, mime, null);
+        }
       } finally {
         timings.validateNanos.add(System.nanoTime() - start);
       }
@@ -1165,7 +1261,9 @@ public class DownloadManager {
       com.hhst.dydownloader.util.LocalImage.Details image;
       long start = System.nanoTime();
       try {
-        image = images.check(file, com.hhst.dydownloader.util.LocalImage::inspect);
+        var preview = transfer.takeImage(file);
+        image = verifiedImages.inspect(transfer.takeFingerprint(file),
+            () -> preview != null ? preview : images.check(file, com.hhst.dydownloader.util.LocalImage::inspect));
       } catch (IOException | IllegalArgumentException invalid) {
         deleteQuietly(file);
         throw new IOException("图片校验失败", invalid);
@@ -1178,43 +1276,17 @@ public class DownloadManager {
     String image(CheckedImage product, String relative, String name) throws IOException {
       var image = product.metadata();
       File file = product.file();
-      String mime = switch (image.mimeType()) {
-        case "image/jpg", "image/pjpeg" -> "image/jpeg";
-        case "image/x-png" -> "image/png";
-        case "image/x-webp" -> "image/webp";
-        case "image/heic-sequence" -> "image/heic";
-        case "image/heif-sequence" -> "image/heif";
-        default -> image.mimeType();
-      };
-      String extension = switch (mime) {
-        case "image/jpeg" -> "jpg";
-        case "image/heic" -> "heic";
-        case "image/heif" -> "heif";
-        case "image/png" -> "png";
-        case "image/webp" -> "webp";
-        case "image/gif" -> "gif";
-        case "image/avif" -> "avif";
-        case "image/bmp", "image/x-ms-bmp" -> "bmp";
-        case "image/tiff" -> "tiff";
-        default -> throw new IOException("Unsupported image format " + mime);
-      };
-      int dot = name.lastIndexOf('.');
-      String filename = (dot < 0 ? name : name.substring(0, dot)) + "." + extension;
+      String mime = PublicationFormat.canonical(image.mimeType());
+      String filename = PublicationFormat.filename(name, mime);
       return publish(file, relative, filename, mime,
           new AssetDetails(file.length(), image.width(), image.height(), file, false));
     }
 
-    String storeVideo(File file, String relative, String name,
-        com.hhst.dydownloader.downloader.PlayableVideo.Dimensions dimensions) throws IOException {
-      String mime = "video/mp4";
-      try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
-        byte[] header = input.readNBytes(12);
-        if (header.length == 12 && header[8] == 'q' && header[9] == 't'
-            && header[10] == ' ' && header[11] == ' ') {
-          mime = "video/quicktime";
-          name = name.substring(0, name.lastIndexOf('.')) + ".mov";
-        }
-      }
+    String storeVideo(CheckedVideo video, String relative, String name) throws IOException {
+      var file = video.file();
+      var dimensions = video.dimensions();
+      var mime = video.mime();
+      name = PublicationFormat.filename(name, mime);
       int width = 0;
       int height = 0;
       if (dimensions != null) {
@@ -1232,27 +1304,102 @@ public class DownloadManager {
       return publish(file, relative, name, mime, new AssetDetails(file.length(), width, height, file, true));
     }
 
+    void packWhenReady(SingleLive<CheckedImage> pair, String relative, String name) {
+      pair.schedule(pipeline::pack, (image, clip) -> {
+        if (!"image/jpeg".equals(image.metadata().mimeType())) {
+          return convertedPhoto(image, clip, relative, name + ".jpg");
+        }
+        try { return motionPhoto(image, clip, relative, name + ".jpg"); }
+        catch (MotionPhotoWriter.Unsupported invalid) { return ""; }
+      });
+    }
+
+    // The static original remains in its native format. Only the compatible
+    // wrapper needs JPEG conversion. Do this as soon as this exact pair is
+    // ready, without waiting for the rest of a mixed album to be published.
+    private String convertedPhoto(CheckedImage still, File clip, String relative, String name)
+        throws IOException {
+      DownloadQueue.requireActive(task);
+      File packed = staging.asset("packed", still.file().getName());
+      preparePacked(packed, relative, name, BridgeSettings.gallery(context));
+      long start = System.nanoTime();
+      try {
+        MotionPhotoWriter.write(still.file(), clip, packed);
+      } catch (MotionPhotoWriter.Unsupported | IllegalArgumentException unsupported) {
+        copies.discard(packed, new IOException(unsupported));
+        return "";
+      } finally {
+        timings.motionNanos.add(System.nanoTime() - start);
+      }
+      copies.fill(packed, row -> row.copy(packed, () -> DownloadQueue.requireActive(task)));
+      return image(checkImage(packed), relative, name);
+    }
+
+    private void preparePacked(File packed, String relative, String name, boolean gallery) {
+      copies.start(packed, () -> {
+        DownloadQueue.requireActive(task);
+        return downloadStorage.reserve(relative, name, "image/jpeg", gallery,
+            staging::recordPublication, timings);
+      });
+    }
+
+    private long scratchBudget;
+
+    private synchronized boolean reserveScratch(long free, long bytes) {
+      if (free - scratchBudget - (64L << 20) < bytes) return false;
+      scratchBudget += bytes;
+      return true;
+    }
+
+    private synchronized void releaseScratch(long bytes) { scratchBudget -= bytes; }
+
     String motionPhoto(CheckedImage still, File video, String relative, String name)
         throws IOException {
       DownloadQueue.requireActive(task);
-      long start = System.nanoTime();
+      boolean gallery = BridgeSettings.gallery(context);
+      // Packing and MediaStore creation are independent. The checked JPEG/MP4 are immutable.
+      // With retention on, encode once into a file eligible for atomic private adoption.
+      long room = 2 * (still.file().length() + video.length() + 4096L);
+      if (BridgeSettings.prefs(context).getBoolean("keepOriginals", false)
+          && reserveScratch(still.file().getParentFile().getUsableSpace(), room)) {
+        File packed = staging.asset("packed", still.file().getName());
+        try {
+          preparePacked(packed, relative, name, gallery);
+          long bytes;
+          long start = System.nanoTime();
+          try (var file = new java.io.FileOutputStream(packed)) {
+            bytes = MotionPhotoWriter.writeJpeg(still.file(), video, file);
+          } finally {
+            timings.motionNanos.add(System.nanoTime() - start);
+          }
+          if (bytes <= 0 || bytes != packed.length()) throw new IOException("Incomplete Motion Photo");
+          copies.fill(packed, row -> row.copy(packed, () -> DownloadQueue.requireActive(task)));
+          return publish(packed, relative, name, "image/jpeg", new AssetDetails(bytes,
+              still.metadata().width(), still.metadata().height(), packed, false));
+        } catch (IOException failure) {
+          copies.discard(packed, failure);
+          deleteQuietly(packed);
+          throw failure;
+        } finally {
+          releaseScratch(room);
+        }
+      }
       long[] packNanos = {0};
       DownloadStorage.StoredFile stored;
       try {
-        stored = downloadStorage.storeMotionPhoto(relative, name, BridgeSettings.gallery(context),
-            staging::recordPublication, out -> {
+        stored = downloadStorage.storeMotionPhoto(relative, name, gallery,
+            staging::recordPublication, timings, out -> {
               long pack = System.nanoTime();
               try {
-                return MotionPhotoWriter.writeJpeg(still.file(), video, out);
-              } catch (IOException failure) {
-                throw new MotionPackingException(failure);
+                long written = MotionPhotoWriter.writeJpeg(still.file(), video, out);
+                DownloadQueue.requireActive(task);
+                return written;
               } finally {
                 packNanos[0] = System.nanoTime() - pack;
               }
             });
       } finally {
         timings.motionNanos.add(packNanos[0]);
-        timings.publishNanos.add(System.nanoTime() - start - packNanos[0]);
       }
       return recordAsset(stored.uri(), new AssetDetails(stored.bytes(),
           still.metadata().width(), still.metadata().height(), null, false));
@@ -1264,11 +1411,18 @@ public class DownloadManager {
       if (Thread.currentThread().isInterrupted()) throw new CancellationException();
       long start = System.nanoTime();
       String reference;
-      try {
-        reference = downloadStorage.storeDownloadedFile(file, relative, name, mime,
-            BridgeSettings.gallery(context), staging::recordPublication);
-      } finally {
-        timings.publishNanos.add(System.nanoTime() - start);
+      try (var copy = copies.take(file)) {
+        DownloadQueue.requireActive(task);
+        if (copy != null && copy.matches(mime, detail.bytes())) {
+          timings.pendingWait.add(System.nanoTime() - start);
+          return recordAsset(copy.publish().uri(), detail);
+        }
+      }
+      try (var direct = downloadStorage.reserve(relative, name, mime,
+          BridgeSettings.gallery(context), staging::recordPublication, timings)) {
+        direct.copy(file, () -> DownloadQueue.requireActive(task));
+        DownloadQueue.requireActive(task);
+        reference = direct.publish().uri();
       }
       return recordAsset(reference, detail);
     }
@@ -1286,15 +1440,18 @@ public class DownloadManager {
 
     synchronized Map<String, AssetDetails> details() { return Map.copyOf(assets); }
 
-    void keepCopies(Map<String, AssetDetails> details, Map<String, String> previous,
-        java.util.Set<String> replaced) {
-      boolean keep = BridgeSettings.prefs(context).getBoolean("keepOriginals", false);
-      if (!keep && previous.isEmpty()) return;
-      details.forEach((ref, asset) -> {
+    boolean keepCopies(Map<String, AssetDetails> details, Map<String, String> previous,
+        java.util.Set<String> replaced, boolean keep, File copyPlan) {
+      if (!keep && previous.isEmpty()) return true;
+      boolean complete = true;
+      for (var entry : details.entrySet()) {
+        var ref = entry.getKey();
+        var asset = entry.getValue();
         String old = previous.get(ref);
-        com.hhst.dydownloader.util.LibraryOriginals.afterCommit(context, ref, asset.bytes(),
+        complete &= com.hhst.dydownloader.util.LibraryOriginals.retain(context, copyPlan, ref, asset.bytes(),
             asset.video(), asset.staged(), replaced.contains(old) ? old : null, keep, copyEpoch);
-      });
+      }
+      return complete;
     }
 
     void rollback() {

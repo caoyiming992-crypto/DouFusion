@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/glyph_icon.dart';
+import 'package:prism_ui/icons/glyphs.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import 'app_glyphs.dart';
@@ -80,7 +81,7 @@ class LibraryAvatar extends StatelessWidget {
     final colors = prism.Theme.of(context).colorScheme;
     const placeholder = Center(child: GlyphIcon(AppGlyphs.account));
     return SizedBox.square(
-      dimension: 44,
+      dimension: 50,
       child: prism.Surface(
         shape: prism.AppShape.circle,
         clipBehavior: Clip.antiAlias,
@@ -245,14 +246,51 @@ class LibraryStaticSwitch extends StatelessWidget {
   }
 }
 
+/// Keep the standard tap target. Only a glyph on a photograph needs its own backing.
+class LibraryMoreButton extends StatelessWidget {
+  const LibraryMoreButton({
+    super.key,
+    required this.open,
+    required this.overMedia,
+  });
+  final VoidCallback open;
+  final bool overMedia;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = prism.Theme.of(context).colorScheme;
+    final glyph = GlyphIcon(
+      AppGlyphs.more,
+      size: 20,
+      color: colors.onSurfaceVariant,
+    );
+    return prism.IconButton(
+      onPressed: open,
+      tooltip: '更多操作',
+      padding: EdgeInsets.zero,
+      icon: overMedia
+          ? prism.Surface(
+              shape: prism.AppShape.circle,
+              color: colors.surfaceContainerHighest,
+              child: SizedBox.square(
+                dimension: 30,
+                child: Center(child: glyph),
+              ),
+            )
+          : glyph,
+    );
+  }
+}
+
 class LibraryPlainMenu extends StatelessWidget {
   const LibraryPlainMenu({
     super.key,
     required this.items,
     this.label,
     this.fast = false,
+    this.overMedia = false,
   });
-  final bool fast;
+  final bool fast, overMedia;
   final List<prism.PopupMenuItem> items;
   final String? label;
 
@@ -279,6 +317,9 @@ class LibraryPlainMenu extends StatelessWidget {
                   for (final item in items)
                     LibraryRow(
                       title: Text(item.label),
+                      trailing: item.checked == true
+                          ? const GlyphIcon(Glyphs.check)
+                          : null,
                       leading: item.glyph == null
                           ? null
                           : GlyphIcon(item.glyph!),
@@ -295,11 +336,7 @@ class LibraryPlainMenu extends StatelessWidget {
       ),
     );
     return label == null
-        ? prism.IconButton(
-            onPressed: open,
-            tooltip: '更多操作',
-            icon: const GlyphIcon(AppGlyphs.more),
-          )
+        ? LibraryMoreButton(open: open, overMedia: overMedia)
         : prism.Chip(label: label!, opensMenu: true, onPressed: open);
   }
 }

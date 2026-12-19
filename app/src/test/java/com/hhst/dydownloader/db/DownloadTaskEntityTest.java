@@ -8,6 +8,35 @@ import com.hhst.dydownloader.model.Platform;
 import org.junit.Test;
 
 public class DownloadTaskEntityTest {
+  @Test public void invalidStatusMustNotScheduleUnrequestedNetworkWork() {
+    var row = baseEntity();
+    for (String invalid : new String[]{null, "", "INVALID"}) {
+      row.status = invalid;
+      DownloadTask restored = row.toTask();
+      assertEquals(DownloadTask.Status.FAILED, restored.getStatus());
+      org.junit.Assert.assertNotNull(restored.getError());
+    }
+  }
+
+  @Test public void onlyUnfinishedTasksNeedTheSavedHookPayload() {
+    var row = baseEntity();
+    row.hookRequestJson = "{invalid";
+    assertEquals(DownloadTask.Status.FAILED, row.toTask().getStatus());
+    row.status = "COMPLETED";
+    var done = row.toTask();
+    assertEquals(DownloadTask.Status.COMPLETED, done.getStatus());
+    org.junit.Assert.assertNull(done.getHookRequest());
+    org.junit.Assert.assertTrue(done.getResourceItem().downloadUrls().isEmpty());
+  }
+
+  @Test public void completedRowsDropSignedThumbnailsButKeepLocalOnes() {
+    DownloadTaskEntity row = baseEntity();
+    row.status = "COMPLETED";
+    row.thumbnailUrl = "https://example.com/img?signature=secret";
+    assertEquals("", DownloadTaskEntity.fromTask(row.toTask()).thumbnailUrl);
+    row.thumbnailUrl = "content://media/images/2";
+    assertEquals(row.thumbnailUrl, DownloadTaskEntity.fromTask(row.toTask()).thumbnailUrl);
+  }
 
   @Test
   public void toTask_usesTaskKeyPlatformWhenPersistedPlatformIsMissing() {

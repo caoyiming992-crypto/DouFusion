@@ -16,14 +16,18 @@ public final class BridgeConnection extends Service {
   static IDownloadBridge.Stub endpoint(Context context, Runnable onHandoff) {
     return new IDownloadBridge.Stub() {
       @Override public Bundle enqueue(Bundle request) {
-        int uid = Binder.getCallingUid();
-        String[] packages = context.getPackageManager().getPackagesForUid(uid);
-        if (packages == null || packages.length != 1 || !BridgeSettings.PACKAGE.equals(packages[0])) {
-          throw new SecurityException("DouFusion bridge caller denied");
+        try {
+          int uid = Binder.getCallingUid();
+          String[] packages = context.getPackageManager().getPackagesForUid(uid);
+          if (packages == null || packages.length != 1 || !BridgeSettings.PACKAGE.equals(packages[0])) {
+            throw new SecurityException("DouFusion bridge caller denied");
+          }
+          var host = DownloadBridge.enforceEnrolled(context, uid);
+          return DownloadBridge.handle(context, host, "enqueue", request);
+        } finally {
+          // Keep the receiver or foreground handoff alive through the durable queue write.
+          if (onHandoff != null) onHandoff.run();
         }
-        var host = DownloadBridge.enforceEnrolled(context, uid);
-        if (onHandoff != null) onHandoff.run();
-        return DownloadBridge.handle(context, host, "enqueue", request);
       }
     };
   }

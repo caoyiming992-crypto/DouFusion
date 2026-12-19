@@ -40,6 +40,9 @@
             android:authorities="${applicationId}.bridge" android:exported="false">
             <grant-uri-permission android:path="/submit" />
         </provider>
+        <activity android:name=".fusion.BridgeRecovery" android:exported="true"
+            android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
         <receiver android:name=".fusion.BridgeWake" android:exported="true" />
         <activity android:name=".fusion.FusionActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="false"

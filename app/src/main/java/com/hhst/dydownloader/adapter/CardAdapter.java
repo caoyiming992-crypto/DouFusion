@@ -19,9 +19,11 @@ import com.squareup.picasso.Transformation;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 public class CardAdapter extends RecyclerView.Adapter<CardAdapter.CardViewHolder> {
@@ -37,24 +39,28 @@ public class CardAdapter extends RecyclerView.Adapter<CardAdapter.CardViewHolder
         }
         @Override public Object getChangePayload(@NonNull HomeCard a, @NonNull HomeCard b) {
           return a.state() == HomeCard.State.DOWNLOADING && b.state() == a.state()
-              && a.media() == b.media() && a.item().equals(b.item()) ? PROGRESS_ONLY : null;
+              && a.sameSelectionAs(b) && a.media() == b.media()
+              && a.item().equals(b.item()) ? PROGRESS_ONLY : null;
         }
       });
   private final OnCardClickListener listener;
   private final SimpleDateFormat formatter =
       new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
-  private final Set<String> selectedKeys = new HashSet<>();
+  private final Map<String, HomeCard> selectedCards = new HashMap<>();
   private boolean selectionMode = false;
   private int progressColor;
 
   public CardAdapter(OnCardClickListener listener) {
     this.listener = listener;
     cards.addListListener((previous, current) -> {
-      if (selectedKeys.isEmpty()) return;
+      if (selectedCards.isEmpty()) return;
       Set<String> visibleKeys = new HashSet<>();
-      for (HomeCard card : current) visibleKeys.add(card.key());
-      if (selectedKeys.retainAll(visibleKeys) && listener != null) {
-        listener.onSelectionChanged(selectedKeys.size());
+      for (HomeCard card : current) {
+        String key = card.key();
+        if (card.sameSelectionAs(selectedCards.get(key))) visibleKeys.add(key);
+      }
+      if (selectedCards.keySet().retainAll(visibleKeys) && listener != null) {
+        listener.onSelectionChanged(selectedCards.size());
       }
     });
   }
@@ -99,7 +105,7 @@ public class CardAdapter extends RecyclerView.Adapter<CardAdapter.CardViewHolder
     }
     holder.cardTime.setText(formatter.format(new Date(item.createTime())));
     holder.cardMore.setVisibility(selectionMode ? View.GONE : View.VISIBLE);
-    holder.cardView.setChecked(selectedKeys.contains(card.key()));
+    holder.cardView.setChecked(card.sameSelectionAs(selectedCards.get(card.key())));
 
     bindProgress(holder, card);
     bindActions(holder, card);
@@ -212,21 +218,21 @@ public class CardAdapter extends RecyclerView.Adapter<CardAdapter.CardViewHolder
   public void setSelectionMode(boolean enabled) {
     if (this.selectionMode != enabled) {
       this.selectionMode = enabled;
-      selectedKeys.clear();
+      selectedCards.clear();
       notifyItemRangeChanged(0, getItemCount());
     }
   }
 
   private void toggleSelection(HomeCard card, int position) {
-    if (!selectedKeys.remove(card.key())) selectedKeys.add(card.key());
+    if (selectedCards.remove(card.key()) == null) selectedCards.put(card.key(), card);
     notifyItemChanged(position);
-    if (listener != null) listener.onSelectionChanged(selectedKeys.size());
+    if (listener != null) listener.onSelectionChanged(selectedCards.size());
   }
 
   public List<HomeCard> getSelectedCards() {
     List<HomeCard> selected = new ArrayList<>();
     for (HomeCard card : cards.getCurrentList()) {
-      if (selectedKeys.contains(card.key())) {
+      if (card.sameSelectionAs(selectedCards.get(card.key()))) {
         selected.add(card);
       }
     }

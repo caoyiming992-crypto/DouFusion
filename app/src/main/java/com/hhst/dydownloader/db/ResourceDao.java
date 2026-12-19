@@ -13,6 +13,16 @@ public interface ResourceDao {
   @Query("SELECT EXISTS(SELECT 1 FROM resources WHERE downloadPath = :path)")
   boolean hasDownloadReference(String path);
 
+  @Query("SELECT EXISTS(SELECT 1 FROM resources WHERE downloadPath = :path AND id != :id "
+      + "AND (:grouped = 0 OR parentId != :id) AND (:parent = 0 OR id != :parent))")
+  boolean referencedOutside(String path, long id, boolean grouped, long parent);
+
+  @androidx.room.Transaction
+  default void deleteWork(long id) {
+    deleteByParentId(id);
+    deleteById(id);
+  }
+
   @Query("SELECT * FROM resources WHERE parentId = :parentId ORDER BY createTime DESC, id ASC")
   List<ResourceEntity> getByParentId(long parentId);
 
@@ -39,6 +49,9 @@ public interface ResourceDao {
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   long insert(ResourceEntity resource);
+
+  @Insert
+  void insertAlbumChildren(List<ResourceEntity> children);
 
   @Update
   void update(ResourceEntity resource);

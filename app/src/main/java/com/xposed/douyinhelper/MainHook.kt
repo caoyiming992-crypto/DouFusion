@@ -58,12 +58,14 @@ class MainHook : IXposedHookLoadPackage {
         }
 
         override fun onActivityResumed(activity: Activity) {
+            HookBridge.resumed(activity)
             probe(activity.classLoader)
+            comments.refreshVisible()
             HookBridge.refresh()
         }
         override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
         override fun onActivityStarted(activity: Activity) = Unit
-        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = HookBridge.paused(activity)
         override fun onActivityStopped(activity: Activity) = Unit
         override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
         override fun onActivityDestroyed(activity: Activity) = Unit

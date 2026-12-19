@@ -3,6 +3,7 @@ package com.hhst.dydownloader.fusion;
 import com.hhst.dydownloader.util.HostAllowList;
 import java.net.URI;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** Inputs supplied by the hook after an explicit media save action. */
 public record BridgeRequest(String workId, String commentId, String authorId, String nickname,
@@ -18,10 +19,16 @@ public record BridgeRequest(String workId, String commentId, String authorId, St
     this(workId, commentId, authorId, nickname, avatar, description, publishedAt, commentAssetIndex, assets, "");
   }
 
+  private static final Pattern WORK_ID = Pattern.compile("[0-9]{1,24}");
+  private static final Pattern COMMENT_ID = Pattern.compile("[0-9]{0,24}");
+  private static final Pattern AUTHOR_ID = Pattern.compile("[a-zA-Z0-9_-]{0,180}");
+  private static final Pattern PUBLIC_ID = Pattern.compile("[a-zA-Z0-9_.-]{1,32}");
+  private static final List<String> PLAY_HOSTS = List.of("douyin.com", "snssdk.com", "zijieapi.com");
+
   public static String publicAccount(String value) {
     if (value == null) return "";
     String id = value.trim();
-    return !"0".equals(id) && id.matches("[a-zA-Z0-9_.-]{1,32}") ? id : "";
+    return !"0".equals(id) && PUBLIC_ID.matcher(id).matches() ? id : "";
   }
   private static final List<String> CDN = List.of("douyinvod.com", "douyinpic.com",
       "douyinstatic.com", "byteimg.com", "bytevcloudcdn.com", "bytecdn.cn", "pstatp.com",
@@ -48,12 +55,21 @@ public record BridgeRequest(String workId, String commentId, String authorId, St
     }
   }
 
+  private static boolean invalidMirrors(List<String> mirrors, String still) {
+    if (mirrors.isEmpty()) return false;
+    if (mirrors.size() >= MAX_VIDEO_CANDIDATES) return true;
+    for (String mirror : mirrors) {
+      if (!isMediaUrl(mirror) || mirror.equals(still)) return true;
+    }
+    return false;
+  }
+
   public BridgeRequest {
-    if (workId == null || !workId.matches("[0-9]{1,24}")
-        || commentId == null || !commentId.matches("[0-9]{0,24}")
+    if (workId == null || !WORK_ID.matcher(workId).matches()
+        || commentId == null || !COMMENT_ID.matcher(commentId).matches()
         || commentAssetIndex < 0
         || (commentId.isEmpty() && commentAssetIndex != 0)
-        || authorId == null || !authorId.matches("[a-zA-Z0-9_-]{0,180}")
+        || authorId == null || !AUTHOR_ID.matcher(authorId).matches()
         || !bounded(nickname, 160) || !bounded(description, 2000)
         || avatar == null || (!avatar.isEmpty() && !isMediaUrl(avatar))
         || publishedAt < 0 || publishedAt > System.currentTimeMillis() + 86_400_000L
@@ -68,12 +84,10 @@ public record BridgeRequest(String workId, String commentId, String authorId, St
     for (Asset asset : assets) {
       if (asset == null || asset.kind == null || !isMediaUrl(asset.url)
           || video != "video".equals(asset.kind) || asset.still == null
-          || asset.stillMirrors.size() >= MAX_VIDEO_CANDIDATES
-          || asset.stillMirrors.stream().anyMatch(uri -> !isMediaUrl(uri))
+          || invalidMirrors(asset.stillMirrors, null)
           || switch (asset.kind) {
             case "live" -> !isMediaUrl(asset.still) || asset.still.equals(asset.url)
-                || asset.motionMirrors.size() >= MAX_VIDEO_CANDIDATES
-                || asset.motionMirrors.stream().anyMatch(uri -> !isMediaUrl(uri) || uri.equals(asset.still));
+                || invalidMirrors(asset.motionMirrors, asset.still);
             case "video" -> !commentId.isEmpty() || !asset.still.isEmpty() || !asset.motionMirrors.isEmpty()
                 || !asset.stillMirrors.isEmpty();
             case "image" -> !asset.still.isEmpty() || !asset.motionMirrors.isEmpty();
@@ -117,11 +131,11 @@ public record BridgeRequest(String workId, String commentId, String authorId, St
       if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getRawUserInfo() != null
           || uri.getRawFragment() != null || (uri.getPort() != -1 && uri.getPort() != 443)
           || uri.getRawPath() == null || !uri.getRawPath().startsWith("/")) return false;
-      if (HostAllowList.matches(value, CDN)) return true;
+      if (HostAllowList.matchesParsed(uri, CDN)) return true;
       String host = uri.getHost();
       if (host != null && (CDN_EDGE.matcher(host).matches()
           || (redirected && VIDEO_REDIRECT.matcher(host).matches()))) return true;
-      return HostAllowList.matches(value, List.of("douyin.com", "snssdk.com", "zijieapi.com"))
+      return HostAllowList.matchesParsed(uri, PLAY_HOSTS)
           && (uri.getRawPath().startsWith("/aweme/v1/play/")
               || uri.getRawPath().startsWith("/aweme/v1/playwm/"));
     } catch (IllegalArgumentException invalid) {

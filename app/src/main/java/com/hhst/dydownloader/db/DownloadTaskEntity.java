@@ -4,8 +4,6 @@ import androidx.annotation.NonNull;
 import androidx.room.ColumnInfo;
 import androidx.room.Entity;
 import androidx.room.PrimaryKey;
-import com.fasterxml.jackson.databind.JavaType;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hhst.dydownloader.manager.DownloadTask;
 import com.hhst.dydownloader.model.Platform;
 import com.hhst.dydownloader.model.ResourceItem;
@@ -13,11 +11,6 @@ import java.util.List;
 
 @Entity(tableName = "download_tasks")
 public class DownloadTaskEntity {
-  private static final class Urls {
-    static final ObjectMapper mapper = new ObjectMapper();
-    static final JavaType type = mapper.getTypeFactory().constructCollectionType(List.class, String.class);
-  }
-
   @PrimaryKey @NonNull public String taskKey = "";
 
   @NonNull
@@ -61,7 +54,9 @@ public class DownloadTaskEntity {
     entity.createTime = item.createTime();
     entity.childrenNum = item.childrenNum();
     entity.isLeaf = item.isLeaf();
-    entity.thumbnailUrl = item.thumbnailUrl();
+    entity.thumbnailUrl = task.getStatus() == DownloadTask.Status.COMPLETED
+        && com.hhst.dydownloader.util.StorageReferenceUtils.isRemoteReference(item.thumbnailUrl())
+        ? "" : item.thumbnailUrl();
     entity.sourceKey = item.sourceKey();
     entity.downloadUrlsJson = serializeUrls(task.getStatus() == DownloadTask.Status.COMPLETED
         ? List.of() : item.downloadUrls());
@@ -85,7 +80,7 @@ public class DownloadTaskEntity {
   private static String serializeUrls(List<String> urls) {
     if (urls == null || urls.isEmpty()) return "[]";
     try {
-      return Urls.mapper.writeValueAsString(urls);
+      return com.hhst.dydownloader.fusion.BridgeCodec.writeUrls(urls);
     } catch (Exception ignored) {
       return "[]";
     }
@@ -96,7 +91,7 @@ public class DownloadTaskEntity {
       return List.of();
     }
     try {
-      return Urls.mapper.readValue(json, Urls.type);
+      return com.hhst.dydownloader.fusion.BridgeCodec.readUrls(json);
     } catch (Exception ignored) {
       return List.of();
     }
@@ -118,6 +113,7 @@ public class DownloadTaskEntity {
   }
 
   public DownloadTask toTask() {
+    boolean completed = "COMPLETED".equals(status);
     ResourceItem item =
         new ResourceItem(
             resolvePlatform(),
@@ -133,26 +129,27 @@ public class DownloadTaskEntity {
             thumbnailUrl,
             null,
             sourceKey,
-            deserializeUrls(downloadUrlsJson),
+            completed ? List.of() : deserializeUrls(downloadUrlsJson),
             imagePost,
             "",
             storageDir,
             authorSecUserId == null ? "" : authorSecUserId);
     DownloadTask task = new DownloadTask(taskKey, item, addedAt);
+    task.setError(error);
     try {
       task.setStatus(DownloadTask.Status.valueOf(status));
-    } catch (Exception ignored) {
-      task.setStatus(DownloadTask.Status.QUEUED);
+    } catch (IllegalArgumentException | NullPointerException invalidStatus) {
+      task.setStatus(DownloadTask.Status.FAILED);
+      task.setError("保存的下载状态无效，请重新提交作品。");
     }
     task.setProgress(progress);
-    task.setError(error);
     task.setRetries(retries);
-    if (hookRequestJson != null) {
+    if (!completed && hookRequestJson != null) {
       try {
         task.setHookRequest(com.hhst.dydownloader.fusion.BridgeCodec.read(hookRequestJson));
       } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException failure) {
         task.setStatus(DownloadTask.Status.FAILED);
-        task.setError("Invalid saved hook request");
+        task.setError("保存的媒体请求无效，请在抖音重新打开作品并点击保存。");
       }
     }
     return task;

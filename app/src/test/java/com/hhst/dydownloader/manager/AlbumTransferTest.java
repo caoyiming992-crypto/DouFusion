@@ -11,6 +11,21 @@ import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 
 public class AlbumTransferTest {
+  @Test public void firstThreeLiveStillsCanStartEarlyWithoutReorderingResults() throws Exception {
+    var workers = Executors.newSingleThreadExecutor();
+    var started = new java.util.ArrayList<Integer>();
+    try {
+      var results = DownloadManager.runIndexedTasks(8, workers, true, i -> {
+        started.add(i);
+        return i;
+      });
+      assertEquals(List.of(1, 3, 5, 0, 2, 4, 6, 7), started);
+      assertEquals(List.of(0, 1, 2, 3, 4, 5, 6, 7), results);
+    } finally {
+      workers.shutdownNow();
+    }
+  }
+
   @Test public void parallelProgressTracksEveryAssetAndDoesNotRegressOnRetry() throws Exception {
     var announcements = new java.util.ArrayList<Integer>();
     var progress = new AlbumProgress(901, announcements::add);

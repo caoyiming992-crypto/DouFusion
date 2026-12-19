@@ -1,4 +1,5 @@
 <resources>
+  <string name="fusion_receiving">DouFusion 正在接收保存请求…</string>
   <string name="fusion_authors">博主</string>
   <string name="fusion_totals">%1$d 项下载 · %2$d 位博主 · %3$s</string>
   <string name="fusion_downloads">下载管理</string>

@@ -1,10 +1,15 @@
 package com.hhst.dydownloader.util;
 
+import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
+import android.provider.MediaStore.MediaColumns;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
 import androidx.annotation.NonNull;
@@ -13,9 +18,18 @@ import androidx.core.content.FileProvider;
 import com.hhst.dydownloader.DYDownloaderApp;
 import java.io.File;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
 
 public final class StorageReferenceUtils {
+  private static final Pattern PUBLIC_ITEM = Pattern.compile(
+      "content://media/external(?:_primary)?/(?:images/media|video/media|downloads)/[1-9][0-9]{0,18}");
+
   private StorageReferenceUtils() {}
 
   public static boolean isContentReference(@Nullable String reference) {
@@ -134,6 +148,61 @@ public final class StorageReferenceUtils {
       return safeContext.getContentResolver().delete(Uri.parse(reference), null, null) > 0;
     } catch (Exception ignored) {
       return false;
+    }
+  }
+
+  /** Explicit user deletion only. Inspect every unshared member before touching any public file. */
+  public static boolean deleteOwnedFiles(@Nullable Context context, List<String> references) {
+    var plan = new ArrayList<BooleanSupplier>(references.size());
+    try {
+      for (String ref : references) {
+        if (ref == null || ref.isBlank() || isRemoteReference(ref)) return false;
+        if (isContentReference(ref)) {
+          if (context == null || !PUBLIC_ITEM.matcher(ref).matches()
+              || !Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) return false;
+          if (!prepareMediaDelete(context, Uri.parse(ref), plan)) return false;
+        } else {
+          File file = new File(ref);
+          if (!file.isAbsolute()) return false;
+          var path = file.toPath();
+          if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) continue;
+          if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+              || !Files.isWritable(path.getParent())) return false;
+          plan.add(() -> file.delete() || Files.notExists(path, LinkOption.NOFOLLOW_LINKS));
+        }
+      }
+      for (var action : plan) if (!action.getAsBoolean()) return false;
+      return true;
+    } catch (SecurityException | IllegalArgumentException | IllegalStateException
+        | android.database.sqlite.SQLiteException unavailable) {
+      return false;
+    }
+  }
+
+  private static boolean prepareMediaDelete(Context context, Uri uri, List<BooleanSupplier> plan) {
+    var resolver = context.getContentResolver();
+    long id = ContentUris.parseId(uri);
+    var args = new Bundle();
+    args.putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE);
+    args.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE);
+    args.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, MediaColumns._ID + " = ?");
+    args.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, new String[]{Long.toString(id)});
+    String[] columns = {MediaColumns._ID, MediaColumns.OWNER_PACKAGE_NAME, MediaColumns.DISPLAY_NAME,
+        MediaColumns.IS_PENDING, MediaColumns.IS_TRASHED};
+    // An item URI can throw even for an already removed file. Query its exact collection ID,
+    // without filtering by owner, so a visible foreign row is never treated as absent.
+    try (Cursor row = resolver.query(ContentUris.removeId(uri), columns, args, null)) {
+      if (row == null) return false;
+      if (row.getCount() == 0) return true;
+      if (row.getCount() != 1 || !row.moveToFirst() || row.getLong(0) != id
+          || !context.getPackageName().equals(row.getString(1))
+          || row.getInt(3) != 0 || row.getInt(4) != 0) return false;
+      String name = row.getString(2);
+      if (name == null || name.isBlank()) return false;
+      String where = MediaColumns.OWNER_PACKAGE_NAME + " = ? AND " + MediaColumns.DISPLAY_NAME
+          + " = ? AND " + MediaColumns.IS_PENDING + " = 0 AND " + MediaColumns.IS_TRASHED + " = 0";
+      plan.add(() -> resolver.delete(uri, where, new String[]{context.getPackageName(), name}) == 1);
+      return true;
     }
   }
 

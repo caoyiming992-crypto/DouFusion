@@ -76,8 +76,14 @@ void main() {
     'Record-only deletion never requests file removal; destructive action needs confirmation',
     (tester) async {
       final flags = <bool>[];
+      final selection = {5: '100:first', 8: '101:second'};
+      final snapshots = <Object?>[];
       messenger.setMockMethodCallHandler(Store.channel, (call) async {
-        if (call.method == 'delete') flags.add(call.arguments['files'] as bool);
+        if (call.method == 'delete') {
+          flags.add(call.arguments['files'] as bool);
+          snapshots.add(call.arguments['ids']);
+          snapshots.add(call.arguments['revisions']);
+        }
         return null;
       });
       final store = Store();
@@ -91,7 +97,7 @@ void main() {
           ),
           home: Builder(
             builder: (context) => GestureDetector(
-              onTap: () => remove(context, store, [5, 8]),
+              onTap: () => remove(context, store, selection),
               child: const Text('入口'),
             ),
           ),
@@ -103,16 +109,28 @@ void main() {
       }
 
       await tap('入口');
+      selection[8] = '102:replacement';
       await tap('只删记录');
       expect(flags, [false]);
+      expect(snapshots, [
+        [5, 8],
+        ['100:first', '101:second'],
+      ]);
       await tap('入口');
       await tap('连同文件删除');
       await tap('取消');
       expect(flags, [false]);
       await tap('入口');
       await tap('连同文件删除');
+      selection.clear();
       await tap('确认删除');
       expect(flags, [false, true]);
+      expect(snapshots, [
+        [5, 8],
+        ['100:first', '101:second'],
+        [5, 8],
+        ['100:first', '102:replacement'],
+      ]);
       await tester.pumpWidget(const prism.PrismApp());
       store.dispose();
     },

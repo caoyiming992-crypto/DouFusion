@@ -22,6 +22,19 @@ public final class DownloadBridge extends ContentProvider {
     return handle(context, host, method, extras);
   }
 
+  // Both diagnostics screens display at most minute precision. Never cache the actual settings.
+  static boolean needsSeenWrite(long last, long oldCode, int oldFlags, long now, long code, int flags) {
+    return last <= 0 || now < last || last / 60_000 != now / 60_000 || oldCode != code || oldFlags != flags;
+  }
+
+  private static synchronized void recordSeen(android.content.SharedPreferences prefs, long code, int flags) {
+    long now = System.currentTimeMillis();
+    if (needsSeenWrite(prefs.getLong("seen_at", 0), prefs.getLong("seen_code", -1),
+        prefs.getInt("seen_hooks", -1), now, code, flags)) {
+      prefs.edit().putLong("seen_at", now).putLong("seen_code", code).putInt("seen_hooks", flags).apply();
+    }
+  }
+
   static Bundle handle(Context context, PackageInfo host, String method, Bundle extras) {
     if (extras == null) throw new IllegalArgumentException("Missing request");
     int callerPid = Binder.getCallingPid();
@@ -32,8 +45,7 @@ public final class DownloadBridge extends ContentProvider {
       Bundle reply = new Bundle();
       if ("capabilities".equals(method)) {
         int flags = extras.getInt("hooks", 0) & 7;
-        prefs.edit().putLong("seen_at", System.currentTimeMillis())
-            .putLong("seen_code", BridgeSettings.version(host)).putInt("seen_hooks", flags).apply();
+        recordSeen(prefs, BridgeSettings.version(host), flags);
         reply.putBoolean("share", prefs.getBoolean("share", true));
         reply.putBoolean("comments", prefs.getBoolean("comments", true));
         reply.putInt("quality", prefs.getInt("quality", 0));
@@ -72,16 +84,21 @@ public final class DownloadBridge extends ContentProvider {
         reply.putString("failure", "schedule_unavailable");
         return reply;
       }
+      // The durable queue decision must survive either optional post-admission operation.
       if (DownloadQueue.hasWaitingTasks()) {
-        reply.putParcelable("startDownload", DownloadService.wakeToken(context));
-      }
-      if (context.checkUriPermission(BridgeSettings.URI, callerPid, callerUid, BridgeSettings.READ_GRANT)
-          != PackageManager.PERMISSION_GRANTED) {
         try {
-          BridgeSettings.renewEnrolled(context, host);
-        } catch (SecurityException denied) {
-          android.util.Log.i("DFPBridge", "The accepted native submission could not renew the provider grant");
+          reply.putParcelable("startDownload", DownloadService.wakeToken(context));
+        } catch (SecurityException | IllegalStateException denied) {
+          android.util.Log.i("DFPBridge", "Foreground wake unavailable; retaining the scheduled job");
         }
+      }
+      try {
+        if (context.checkUriPermission(BridgeSettings.URI, callerPid, callerUid, BridgeSettings.READ_GRANT)
+            != PackageManager.PERMISSION_GRANTED) {
+          BridgeSettings.renewEnrolled(context, host);
+        }
+      } catch (SecurityException | IllegalStateException denied) {
+        android.util.Log.i("DFPBridge", "The accepted native submission could not renew the provider grant");
       }
       return reply;
     } finally {

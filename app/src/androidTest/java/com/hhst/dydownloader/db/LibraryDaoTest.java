@@ -12,6 +12,64 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class LibraryDaoTest {
+  @Test public void folderAndTagOrderRoundTripsWithoutLosingMemberships() {
+    var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    var db = Room.inMemoryDatabaseBuilder(context, AppDatabase.class).build();
+    try {
+      var dao = db.libraryDao();
+      long work = seed(db, "local", "示例", "one", "image", 300, 181000);
+      long first = dao.createCollection("山", false);
+      long one = dao.createCollection("春", true);
+      long last = dao.createCollection("海", false);
+      long two = dao.createCollection("夏", true);
+      dao.addMemberships(one, List.of(work), 401);
+      dao.addMemberships(first, List.of(work), 402);
+      List<Long> next = List.of(1L, last, first, two, one);
+      dao.reorder(next);
+      var saved = new java.util.ArrayList<Long>();
+      for (var row : dao.collections()) saved.add(row.id);
+      assertEquals(next, saved);
+      assertEquals(java.util.Set.of(one, first), java.util.Set.copyOf(dao.memberships(work)));
+      assertEquals(1L, dao.collections().get(0).id);
+      dao.deleteCollection(two);
+      assertEquals(1L, dao.collections().get(2).works);
+      assertEquals(1L, dao.collections().get(3).works);
+      assertNotNull(db.resourceDao().getById(work));
+    } finally { db.close(); }
+  }
+
+  @Test public void sortingCoversTheEntireLibraryWithStablePagesAndUnknownDatesLast() {
+    var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    var db = Room.inMemoryDatabaseBuilder(context, AppDatabase.class).build();
+    try {
+      var dao = db.libraryDao();
+      long early = seed(db, "old", "云", "one", "image", 100, 900);
+      long later = seed(db, "new", "云", "two", "image", 200, 100);
+      long absent = seed(db, "unknown", "叶", "three", "image", 300, 0);
+      var first = db.resourceDao().getById(early);
+      var second = db.resourceDao().getById(later);
+      first.publishedAt = 20;
+      second.publishedAt = 10;
+      db.resourceDao().update(first);
+      db.resourceDao().update(second);
+      assertEquals(early, dao.works("", "", 0, 0, "", "oldest", 1, 0).get(0).id);
+      assertEquals(later, dao.works("", "", 0, 0, "", "smallest", 1, 0).get(0).id);
+      assertEquals(absent, dao.works("", "", 0, 0, "", "smallest", 1, 2).get(0).id);
+      assertEquals(later, dao.works("", "", 0, 0, "", "publishedOldest", 1, 0).get(0).id);
+      assertEquals(early, dao.works("", "", 0, 0, "", "publishedOldest", 1, 1).get(0).id);
+      assertEquals(absent, dao.works("", "", 0, 0, "", "publishedOldest", 1, 2).get(0).id);
+      assertEquals(early, dao.works("", "", 0, 0, "", "published", 1, 0).get(0).id);
+      assertEquals("DOUYIN:one", dao.creators("", "earliest", "", 1, 0).get(0).accountKey);
+      // All first-page rows have an identical size. No row can repeat across the page boundary.
+      for (int i=0; i<55; i++) seed(db, "tie"+i, "同名", "one", "image", 350+i, 500);
+      var ids = new java.util.HashSet<Long>();
+      for (int offset : List.of(0, 40))
+        for (var row : dao.works("", "", 0, 0, "同名", "size", 40, offset))
+          assertTrue(ids.add(row.id));
+      assertEquals(55, ids.size());
+    } finally { db.close(); }
+  }
+
   @Test public void searchesPublicAccountWithoutChangingArchiveIdentity() {
     var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     var db = Room.inMemoryDatabaseBuilder(context, AppDatabase.class).build();
@@ -30,6 +88,40 @@ public final class LibraryDaoTest {
     }
   }
 
+  @Test public void splitMotionUsesTheMatchingPhotoSlotAndOneRevisionSnapshot() {
+    var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    var db = Room.inMemoryDatabaseBuilder(context, AppDatabase.class).build();
+    try {
+      var dao = db.libraryDao();
+      long id = seed(db,"a","author","123","mixed",42,70);
+      var row = db.resourceDao().getById(id);
+      row.childrenNum = 2;
+      row.createTime = 45;
+      row.isLeaf = false;
+      db.resourceDao().update(row);
+      for (String marker : List.of("#photo:1", "#photo:2", "#motion-original:1", "#motion-original:3")) {
+        var child = new ResourceEntity(Platform.DOUYIN, id, 0, "", CardType.PHOTO, 1, 1, true);
+        child.sourceKey = "a" + marker;
+        db.resourceDao().insert(child);
+      }
+      assertEquals(1, dao.works("still","",0,0,"","saved",40,0).size());
+      assertEquals(1, dao.works("mixed","",0,0,"","saved",40,0).size());
+      var second = new ResourceEntity(Platform.DOUYIN, id, 0, "", CardType.VIDEO, 1, 1, true);
+      second.sourceKey = "a#motion-original:2";
+      db.resourceDao().insert(second);
+      var work = dao.works("liveAlbum","",0,0,"","saved",40,0).get(0);
+      assertEquals(42, work.savedAt);
+      assertEquals(45, work.createTime);
+      assertFalse(work.isLeaf);
+      assertEquals(2, work.mediaCount);
+      assertTrue(dao.works("still","",0,0,"","saved",40,0).isEmpty());
+      assertEquals(70, dao.totals().bytes);
+      assertEquals(1, dao.totals().lives);
+    } finally {
+      db.close();
+    }
+  }
+
   @Test public void oneMixedWorkCountsOnceAndSupportsMultipleCollectionsWithoutCopies() {
     var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     var database = Room.inMemoryDatabaseBuilder(context,AppDatabase.class).build();
@@ -41,7 +133,10 @@ public final class LibraryDaoTest {
       albumRoot.isLeaf = false;
       albumRoot.downloadPath = database.resourceDao().getById(video).downloadPath;
       database.resourceDao().update(albumRoot);
-      assertEquals(List.of(video), dao.coverLeafIds(List.of(mixed,video)));
+      var headers = dao.works("","",0,0,"","saved",40,0);
+      assertEquals(2, headers.size());
+      assertEquals(List.of(video), headers.stream().filter(h -> h.isLeaf).map(h -> h.id).toList());
+      assertTrue(headers.stream().anyMatch(h -> h.id == mixed && h.createTime == 20));
       seed(database,"x3:comment:5","shared-nickname","account-1","image",22,12);
       seed(database,"x4","",null,"image",23,2);
       assertEquals(4,dao.totals().works);

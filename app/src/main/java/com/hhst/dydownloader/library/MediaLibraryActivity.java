@@ -74,8 +74,19 @@ public final class MediaLibraryActivity extends FlutterActivity {
   private AppDatabase observedDatabase;
   private boolean keepObserver = true;
   private volatile boolean libraryVisible;
+  private boolean queueMounted, reportingProgress;
+
+  private void syncQueueVisibility() {
+    boolean visible = libraryVisible && queueMounted;
+    if (visible == reportingProgress) return;
+    reportingProgress = visible;
+    DownloadQueue.libraryVisibilityChanged(visible);
+  }
   private record Original(String key, long time, long bytes) {}
-  private List<Original> archive; // metadata only, confined to the query worker
+  private static final java.util.Comparator<Original> ORDER = java.util.Comparator
+      .comparingLong(Original::time).reversed().thenComparing(Original::key);
+  private Original archive;
+  private int archiveOffset;
   private volatile int linkSession;
   private long linkRequest;
   private boolean parserPrepared;
@@ -114,20 +125,11 @@ public final class MediaLibraryActivity extends FlutterActivity {
     super.onFlutterUiDisplayed();
     if (firstDisplayed) return;
     firstDisplayed = true;
-    boolean benchmark = getIntent().getBooleanExtra("dfp_frames", false);
-    if (benchmark) {
-      android.util.Log.i("DFP010", "flutter first displayed");
-      reportFullyDrawn();
-    }
     var engine = getFlutterEngine();
     if (startupView != null && engine != null) {
-      renderTarget = new LibraryRenderTarget(startupView, engine.getRenderer(), benchmark);
+      renderTarget = new LibraryRenderTarget(startupView, engine.getRenderer());
       renderTarget.afterFirstFrame();
     }
-  }
-
-  @Override public List<String> getDartEntrypointArgs() {
-    return getIntent().getBooleanExtra("dfp_frames", false) ? List.of("dfp-frames") : List.of();
   }
 
   @Override protected void onCreate(Bundle savedInstanceState) {
@@ -158,10 +160,12 @@ public final class MediaLibraryActivity extends FlutterActivity {
     super.configureFlutterEngine(engine);
     channel = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "doufusion/media-library");
     channel.setMethodCallHandler(this::call);
-    DownloadJob.prepare(this);
+    DownloadJob.prepareLibrary(this);
   }
 
   @Override public void cleanUpFlutterEngine(@NonNull FlutterEngine engine) {
+    queueMounted = false;
+    syncQueueVisibility();
     synchronized (observerLock) {
       keepObserver = false;
       if (observedDatabase != null) {
@@ -183,6 +187,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
   @Override protected void onStart() {
     super.onStart();
     libraryVisible = true;
+    syncQueueVisibility();
     synchronized (changes) {
       if (!changes.isEmpty()) main.post(notifyUi);
     }
@@ -190,6 +195,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
 
   @Override protected void onStop() {
     libraryVisible = false;
+    syncQueueVisibility();
     cancelLink();
     linksHttp.connectionPool().evictAll();
     main.removeCallbacks(notifyUi);
@@ -203,6 +209,9 @@ public final class MediaLibraryActivity extends FlutterActivity {
   }
 
   @Override protected void onDestroy() {
+    libraryVisible = false;
+    queueMounted = false;
+    syncQueueVisibility();
     if (renderTarget != null) renderTarget.closing();
     copies.shutdownNow();
     queries.shutdown();
@@ -212,8 +221,17 @@ public final class MediaLibraryActivity extends FlutterActivity {
     if (renderTarget != null) renderTarget.release();
   }
 
+  private static final class OperationFailed extends IllegalStateException {
+    OperationFailed(String message) { super(message); }
+  }
+
   private void call(MethodCall call, MethodChannel.Result result) {
     switch (call.method) {
+      case "queueVisibility" -> {
+        queueMounted = flag(call, "visible");
+        syncQueueVisibility();
+        result.success(null);
+      }
       case "pickOriginal" -> pickOriginal(call, result);
       case "nativeSettings" -> {
         startActivity(new Intent(this, SettingsActivity.class));
@@ -290,12 +308,16 @@ public final class MediaLibraryActivity extends FlutterActivity {
         executor.execute(() -> {
           try {
             result.success(!libraryVisible && call.method.equals("thumb") ? null : query(call, selected));
+          } catch (DownloadQueue.ScheduleUnavailable denied) {
+            result.error("schedule", "系统拒绝调度，未加入下载队列。请检查后台权限后重试。", null);
+          } catch (OperationFailed rejected) {
+            result.error("operation", rejected.getMessage(), null);
           } catch (java.io.FileNotFoundException missing) {
             result.error("unavailable", "原位置不可访问，打开作品重新关联", null);
           } catch (IOException error) {
             result.error("media", "无法读取本地资源", null);
           } catch (RuntimeException error) {
-            android.util.Log.w("DouFusionLibrary", "UI command failed: " + call.method, error);
+            android.util.Log.w("DouFusionLibrary", "UI command failed: " + call.method + " / " + error.getClass().getSimpleName());
             result.error("library", "操作未完成，请重试", null);
           }
         });
@@ -380,33 +402,40 @@ public final class MediaLibraryActivity extends FlutterActivity {
         return database.downloadTaskDao().libraryPage(str(call, "status"), offset(call)).stream()
             .map(task -> Map.<String, Object>of(
                 "task", task.taskKey, "title", blank(task.text), "author", blank(task.authorNickname),
-                "status", blank(task.status), "progress", task.progress, "error", blank(task.error),
-                "saved", task.addedAt)).toList();
+                "status", blank(task.status), "progress", "DOWNLOADING".equals(task.status)
+                    ? DownloadQueue.liveProgress(task.taskKey, task.progress) : task.progress, "error", blank(task.error),
+                "saved", task.addedAt, "retries", task.retries)).toList();
       }
       case "queueAction" -> {
-        DownloadQueue.init(this);
-        var key = str(call, "task");
-        var task = DownloadQueue.getTasks().stream().filter(value -> value.getKey().equals(key)).findFirst().orElse(null);
-        if (task == null) return false;
-        if (flag(call, "retry")) DownloadQueue.retryTask(task);
-        else DownloadQueue.removeTasksByExactResourceKeys(Set.of(task.getResourceKey()));
+        DownloadQueue.initActive(this);
+        Number saved = call.argument("saved"), retries = call.argument("retries");
+        if (!(call.argument("retry") instanceof Boolean retry)
+            || !DownloadQueue.applyLibraryAction(str(call, "task"),
+                saved == null ? null : saved.longValue(), call.argument("status"),
+                retries == null ? null : retries.intValue(), retry)) {
+          throw new OperationFailed("下载记录已变更，请刷新。");
+        }
         return true;
       }
       case "savedOriginals" -> {
         int start = offset(call);
-        if (start == 0 || archive == null) {
-          var files = com.hhst.dydownloader.util.LibraryOriginals.store(this).files();
-          archive = java.util.Arrays.stream(files)
-              .map(f -> new Original(f.getName(), f.lastModified(), f.length()))
-              .sorted(java.util.Comparator.comparingLong(Original::time).reversed())
-              .toList();
-        }
-        var page = archive.stream().skip(start).limit(40)
+        if (start == 0) { archive = null; archiveOffset = 0; }
+        if (start != archiveOffset) throw new OperationFailed("原件列表已更新，请重新打开。");
+        var next = new java.util.PriorityQueue<Original>(40, ORDER.reversed());
+        com.hhst.dydownloader.util.LibraryOriginals.store(this).visit(file -> {
+          long time = file.lastModified();
+          if ((archive != null && time > archive.time()) || (next.size() == 40 && time < next.peek().time())) return;
+          var row = new Original(file.getName(), time, file.length());
+          if (archive != null && ORDER.compare(row, archive) <= 0) return;
+          next.add(row);
+          if (next.size() > 40) next.remove();
+        });
+        archive = next.peek();
+        archiveOffset += next.size();
+        return next.stream().sorted(ORDER)
             .map(f -> Map.of("key", f.key(), "saved", f.time(), "bytes", f.bytes())).toList();
-        if (page.size() < 40) archive = null;
-        return page;
       }
-      case "closeOriginals" -> archive = null;
+      case "closeOriginals" -> { archive = null; archiveOffset = 0; }
       case "viewOriginal" -> {
         var file = com.hhst.dydownloader.util.LibraryOriginals.store(this).archived(str(call, "key"));
         if (file == null) throw new java.io.FileNotFoundException();
@@ -437,13 +466,11 @@ public final class MediaLibraryActivity extends FlutterActivity {
       case "disableBridge" -> BridgeSettings.disable(this);
       case "saveWorkLink" -> {
         if (selected == null || !selected.item().key().equals(str(call, "key"))) return false;
-        int added = DownloadQueue.addParsedWork(selected.item(), selected.album(), selected.parsedAt());
-        DownloadQueue.flush();
-        return added > 0;
+        return DownloadQueue.addParsedWork(selected.item(), selected.album(), selected.parsedAt()) > 0;
       }
       case "recent" -> { return recent(library); }
       case "works" -> {
-        return works(library, library.works(str(call, "kind"), str(call, "author"),
+        return works(library.works(str(call, "kind"), str(call, "author"),
             number(call, "since"), number(call, "collection"), str(call, "q"),
             str(call, "sort"), 40, offset(call)));
       }
@@ -507,11 +534,13 @@ public final class MediaLibraryActivity extends FlutterActivity {
         onUi(() -> ResourceActions.share(this, new ResourceActions.LocalMedia("DouFusion", null, List.copyOf(files))));
       }
       case "delete" -> {
-        for (long workId : ids(call)) {
-          var entity = resources.getById(workId);
-          if (entity != null && entity.parentId == 0) {
-            ResourceActions.deleteResourceEntity(resources,entity,flag(call,"files"));
-          }
+        var targets = ResourceActions.deletionTargets(resources, ids(call), call.argument("revisions"));
+        if (targets.isEmpty() || !(call.argument("files") instanceof Boolean files)) {
+          throw new OperationFailed("作品已变更，请刷新后重新选择。");
+        }
+        for (var target : targets) {
+          if (!ResourceActions.deleteResourceEntity(resources, target, files))
+            throw new OperationFailed("部分文件未能删除，请检查相册权限、下载记录及已保留原件。");
         }
       }
       case "original" -> {
@@ -679,16 +708,14 @@ public final class MediaLibraryActivity extends FlutterActivity {
   }
 
   private static List<Map<String, Object>> recent(LibraryDao library) {
-    return works(library, library.works("", "", 0, 0, "", "", 5, 0));
+    return works(library.works("", "", 0, 0, "", "", 5, 0));
   }
 
-  private static List<Map<String,Object>> works(LibraryDao library, List<LibraryWork> page) {
-    if (page.isEmpty()) return List.of();
-    var leafIds = Set.copyOf(library.coverLeafIds(page.stream().map(work -> work.id).toList()));
-    return page.stream().map(work -> work(work, leafIds.contains(work.id))).toList();
+  private static List<Map<String,Object>> works(List<LibraryWork.Snapshot> page) {
+    return page.stream().map(MediaLibraryActivity::work).toList();
   }
 
-  private static Map<String,Object> work(LibraryWork w, boolean leaf) {
+  private static Map<String,Object> work(LibraryWork.Snapshot w) {
     var value = new HashMap<String,Object>();
     value.put("id",w.id);
     value.put("title",w.text);
@@ -698,9 +725,8 @@ public final class MediaLibraryActivity extends FlutterActivity {
     value.put("count",w.mediaCount);
     // Only standalone files share a decoded cover. Album covers are selected
     // from the work's own children and therefore stay keyed by work ID.
-    if (leaf) {
-      value.put("coverRef",w.downloadPath);
-    }
+    if (w.isLeaf) value.put("coverRef",w.downloadPath);
+    value.put("revision", ResourceActions.deletionRevision(w.createTime, w.downloadPath));
     value.put("comment",w.commentMedia);
     value.put("size",w.sizeBytes);
     value.put("saved",w.savedAt);

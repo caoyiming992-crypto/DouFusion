@@ -216,10 +216,11 @@ public class DownloadTransferInstrumentedTest {
     int expectedFailures = server.unavailableRequests;
     boolean imagePost = !mode.equals("video") && !mode.equals("large");
     var firstLive = new ResourceItem(Platform.DOUYIN, null, 0L, 0, "", "",
-        CardType.VIDEO, 0L, 1, true, server.url("/still1.jpg"), null, key + "#live:1", List.of(),
+        CardType.VIDEO, 0L, 1, true, server.url("/still1.jpg"), null, key + "#live:1", List.of(urls.get(0)),
         true, "", "");
     var liveChild = new ResourceItem(Platform.DOUYIN, null, 0L, 0, "", "",
-        CardType.VIDEO, 0L, 1, true, still, null, key + "#live:2", List.of(),
+        CardType.VIDEO, 0L, 1, true, still, null, key + "#live:2",
+        urls.size() > 1 ? List.of(urls.get(1)) : List.of(),
         true, "", "");
     ResourceItem item = new ResourceItem(Platform.DOUYIN, null, 0L, 0, mode, "",
         imagePost ? CardType.ALBUM : CardType.VIDEO, System.currentTimeMillis(), urls.size(),
@@ -267,6 +268,15 @@ public class DownloadTransferInstrumentedTest {
             assertEquals(6, children.size());
             assertTrue(children.stream().anyMatch(c -> c.sourceKey.endsWith("#live:1")));
             assertTrue(children.stream().anyMatch(c -> c.sourceKey.endsWith("#live:2")));
+            assertBytes(context, children.stream().filter(c -> c.sourceKey.endsWith("#still-original:1"))
+                .findFirst().orElseThrow(), server.firstStill);
+            assertBytes(context, children.stream().filter(c -> c.sourceKey.endsWith("#still-original:2"))
+                .findFirst().orElseThrow(), server.still);
+            for (int i = 1; i <= 2; i++) {
+              String original = "#motion-original:" + i;
+              assertBytes(context, children.stream().filter(c -> c.sourceKey.endsWith(original))
+                  .findFirst().orElseThrow(), server.video);
+            }
           }
         }
       } else {
@@ -317,6 +327,7 @@ public class DownloadTransferInstrumentedTest {
   private static final class TestServer implements AutoCloseable {
     final byte[] photo = jpeg(Color.BLUE);
     final byte[] still = jpeg(Color.GREEN);
+    final byte[] firstStill = jpeg(Color.RED);
     final byte[] video;
     final byte[] large;
     final ServerSocket server = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
@@ -372,7 +383,8 @@ public class DownloadTransferInstrumentedTest {
         }
         if (delayMs > 0) Thread.sleep(bad ? 350 : delayMs);
         byte[] bytes = bad || !ready ? new byte[0]
-            : path.equals("/large.mp4") ? large : movie ? video : path.startsWith("/still") ? still : photo;
+            : path.equals("/large.mp4") ? large : movie ? video
+            : path.equals("/still1.jpg") ? firstStill : path.startsWith("/still") ? still : photo;
         String code = bad ? "404 Not Found" : ready ? "200 OK" : "503 Service Unavailable";
         String headers = "HTTP/1.1 " + code + "\r\nContent-Length: " + bytes.length
             + "\r\nContent-Type: " + (movie ? "video/mp4" : "image/jpeg")

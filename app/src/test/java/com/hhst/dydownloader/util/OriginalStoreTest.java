@@ -8,6 +8,40 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 public class OriginalStoreTest {
+  @Test public void explicitFileRemovalCancelsOnlyThatReceiptsRecoveryAcrossRestart() throws Exception {
+    var dir = folder.newFolder();
+    var store = new OriginalStore(dir);
+    var first = new OriginalStore.Pending(REF, 8, false, "first");
+    var next = new OriginalStore.Pending(REF + 1, 28, true, "next");
+    var job = store.checkpoint(java.util.List.of(first, next), 0);
+    assertTrue(store.remove(REF));
+    var reopened = new OriginalStore(dir);
+    assertArrayEquals(new File[]{job}, reopened.pending());
+    assertEquals(java.util.List.of(next), OriginalStore.readPending(job));
+    assertTrue(reopened.remove(REF + 1));
+    assertEquals(0, new OriginalStore(dir).pending().length);
+  }
+
+  @Test public void interruptedCopyPlanSurvivesRestartButNotExplicitClear() throws Exception {
+    var dir = folder.newFolder();
+    var store = new OriginalStore(dir);
+    var plan = java.util.List.of(new OriginalStore.Pending(REF, 8, false, ""));
+    var path = store.checkpoint(plan, 0);
+    var reopened = new OriginalStore(dir);
+    assertEquals(path, reopened.pending()[0]);
+    assertEquals(plan, OriginalStore.readPending(path));
+    assertEquals(0, reopened.files().length);
+    reopened.clear();
+    assertNull(reopened.checkpoint(plan, 0));
+    assertEquals(0, reopened.pending().length);
+  }
+
+  @Test public void truncatedCheckpointCannotPublishPartialPlan() throws Exception {
+    var store = new OriginalStore(folder.newFolder());
+    var path = store.checkpoint(java.util.List.of(new OriginalStore.Pending(REF, 8, false, "")), 0);
+    Files.write(path.toPath(), new byte[]{0,0,0,1});
+    assertThrows(IOException.class, () -> OriginalStore.readPending(path));
+  }
   @Rule public TemporaryFolder folder = new TemporaryFolder();
   private static final String REF = "content://media/external/images/media/21";
   private final byte[] bytes = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -134,5 +168,152 @@ public class OriginalStoreTest {
     assertThrows(OriginalStore.Rejected.class, () ->
         store.save(REF+"2", false, 8, new ByteArrayInputStream(bytes), f -> store.clear()));
     assertEquals(0, store.bytes());
+  }
+
+  @Test public void failedAdoptionIsRecoverableOnlyForThatCommitAndSurvivesRecordOnlyRemoval() throws Exception {
+    File dir = folder.newFolder();
+    var store = new OriginalStore(dir);
+    File staged = folder.newFile();
+    Files.write(staged.toPath(), bytes);
+    var item = new OriginalStore.Pending(REF, 8, false, staged.getAbsolutePath());
+    var job = store.checkpoint(java.util.List.of(item), store.generation());
+    var later = store.checkpoint(java.util.List.of(item), store.generation());
+    assertTrue(store.park(job, REF, false, 8, staged, store.generation()));
+    var reopened = new OriginalStore(dir);
+    assertFalse(staged.exists());
+    assertNull(reopened.parked(later, item));
+    File parked = reopened.parked(job, item);
+    assertArrayEquals(bytes, Files.readAllBytes(parked.toPath()));
+    assertEquals(8, reopened.bytes());
+    assertNull(reopened.parked(job, new OriginalStore.Pending(REF, 7, false, "")));
+    assertNull(reopened.parked(job, new OriginalStore.Pending(REF, 8, true, "")));
+    assertTrue(reopened.remove(REF));
+    assertNull(reopened.parked(job, item));
+    assertEquals(0, reopened.bytes());
+  }
+
+  @Test public void cannotParkAfterClearOrWithWrongLength() throws Exception {
+    var store = new OriginalStore(folder.newFolder());
+    File staged = folder.newFile();
+    Files.write(staged.toPath(), bytes);
+    long epoch = store.generation();
+    var job = store.checkpoint(java.util.List.of(new OriginalStore.Pending(REF, 8, false, "")), epoch);
+    assertFalse(store.park(job, REF, false, 9, staged, epoch));
+    store.clear();
+    assertFalse(store.park(job, REF, false, 8, staged, epoch));
+    assertEquals(0, store.bytes());
+    assertTrue(staged.isFile());
+  }
+
+  @Test public void unrelatedFilePurgeThenRecordOnlyRemovalStillParksTheCommittedOriginal() throws Exception {
+    File dir = folder.newFolder();
+    var store = new OriginalStore(dir, ref -> false);
+    long epoch = store.generation();
+    File staged = folder.newFile();
+    Files.write(staged.toPath(), bytes);
+    var item = new OriginalStore.Pending(REF, bytes.length, false, staged.getAbsolutePath());
+    assertTrue(store.remove(REF + "2"));
+    var job = store.checkpoint(java.util.List.of(item), epoch);
+    assertThrows(OriginalStore.Rejected.class, () -> store.adopt(REF, false, bytes.length, staged, epoch));
+    assertTrue(store.park(job, REF, false, bytes.length, staged, epoch));
+    var reopened = new OriginalStore(dir);
+    assertArrayEquals(bytes, Files.readAllBytes(reopened.parked(job, item).toPath()));
+    assertTrue(reopened.remove(REF));
+    assertEquals(0, reopened.bytes());
+  }
+
+  @Test public void staleEpochRequiresAnUnrevokedExactItemEvenWhenTheJobSurvives() throws Exception {
+    var store = new OriginalStore(folder.newFolder(), ref -> false);
+    long epoch = store.generation();
+    File a = folder.newFile(), b = folder.newFile();
+    Files.write(a.toPath(), bytes);
+    Files.write(b.toPath(), bytes);
+    var first = new OriginalStore.Pending(REF, bytes.length, false, a.getAbsolutePath());
+    var other = new OriginalStore.Pending(REF+"2", bytes.length, true, b.getAbsolutePath());
+    var job = store.checkpoint(java.util.List.of(first, other), epoch);
+    assertTrue(store.remove(REF));
+    assertTrue(job.isFile());
+    assertFalse(store.park(job, REF, false, bytes.length, a, epoch));
+    assertFalse(store.park(job, REF+"2", false, bytes.length, b, epoch));
+    assertFalse(store.park(job, REF+"2", true, bytes.length, a, epoch));
+    assertTrue(store.park(job, REF+"2", true, bytes.length, b, epoch));
+    assertNull(store.parked(job, first));
+    store.clear();
+    assertEquals(0,store.bytes());
+  }
+
+  @Test public void batchPurgeScansTheArchiveOnceAndRetainsUnrelatedParkedMedia() throws Exception {
+    var scans = new java.util.concurrent.atomic.AtomicInteger();
+    File dir = new File(folder.newFolder().getAbsolutePath()) {
+      @Override public File[] listFiles(FilenameFilter filter) {
+        scans.incrementAndGet();
+        return super.listFiles(filter);
+      }
+    };
+    var store = new OriginalStore(dir);
+    var paths = new java.util.ArrayList<String>();
+    var entries = new java.util.ArrayList<OriginalStore.Pending>();
+    for (int i = 0; i < 16; i++) {
+      String ref = REF + (100 + i);
+      if (i < 15) paths.add(ref);
+      File src = folder.newFile();
+      Files.write(src.toPath(), bytes);
+      entries.add(new OriginalStore.Pending(ref, bytes.length, i % 3 == 2, src.getAbsolutePath()));
+    }
+    var job = store.checkpoint(entries, store.generation());
+    for (var item : entries)
+      assertTrue(store.park(job, item.ref(), item.video(), item.bytes(), new File(item.staged()), 0));
+    scans.set(0);
+    assertTrue(store.removeAll(paths));
+    assertEquals("one scan for a 5-slide live album", 1, scans.get());
+    var survivor = entries.get(15);
+    assertEquals(java.util.List.of(survivor), OriginalStore.readPending(job));
+    assertEquals(bytes.length, store.bytes());
+    assertArrayEquals(bytes, Files.readAllBytes(store.parked(job, survivor).toPath()));
+  }
+
+  @Test public void failedParkedDeleteKeepsTheReceiptAddressableForRetry() throws Exception {
+    var store = new OriginalStore(folder.newFolder());
+    File input = folder.newFile();
+    Files.write(input.toPath(), bytes);
+    var item = new OriginalStore.Pending(REF, bytes.length, false, input.getAbsolutePath());
+    var job = store.checkpoint(java.util.List.of(item), 0);
+    assertTrue(store.park(job, REF, false, bytes.length, input, 0));
+    File held = store.parked(job, item);
+    File saved = new File(folder.getRoot(), "saved");
+    Files.move(held.toPath(), saved.toPath());
+    // Inject failure exactly at unlink. The receipt contains the key to locating this parked file.
+    Files.createDirectory(held.toPath());
+    var blocker = Files.createFile(held.toPath().resolve("occupied"));
+    assertFalse(store.remove(REF));
+    assertTrue(job.isFile());
+    Files.delete(blocker);
+    Files.delete(held.toPath());
+    Files.move(saved.toPath(), held.toPath());
+    assertTrue(store.remove(REF));
+    assertEquals(0, store.bytes());
+    assertFalse(job.exists());
+  }
+  @Test public void unreadableDirectoryCannotAcknowledgePurgedCopies() throws Exception {
+    File folderPath = folder.newFolder();
+    File unavailable = new File(folderPath.getAbsolutePath()) {
+      @Override public File[] listFiles(FilenameFilter filter) { return null; }
+    };
+    var store = new OriginalStore(unavailable);
+    var receipt = store.checkpoint(java.util.List.of(new OriginalStore.Pending(REF, 128, true, "")), 0);
+    assertFalse(store.remove(REF));
+    assertThrows(IOException.class, store::clear);
+    assertTrue(receipt.isFile());
+    var reopened = new OriginalStore(folderPath);
+    assertTrue(reopened.remove(REF));
+    assertFalse(receipt.exists());
+  }
+
+  @Test public void neverCreatedDirectoryCanStillBeCleared() throws Exception {
+    File directory = new File(folder.newFolder(), "not-yet-retained");
+    var store = new OriginalStore(directory);
+    assertTrue(store.remove(REF));
+    store.clear();
+    assertFalse(directory.exists());
   }
 }

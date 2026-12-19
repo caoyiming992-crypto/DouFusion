@@ -1471,13 +1471,21 @@ public class ResourceFragment extends Fragment
   }
 
   private void addSelectionToQueue(List<ResourceItem> selectedItems) {
-    int added = DownloadQueue.addAll(selectedItems);
-    selectedKeys.clear();
-    refreshQueueState(true);
-    if (added == 0) {
-      Toast.makeText(getContext(), R.string.resource_already_in_downloads, Toast.LENGTH_SHORT)
-          .show();
-    }
+    var main = requireContext().getApplicationContext().getMainExecutor();
+    java.util.concurrent.CompletableFuture.supplyAsync(() -> DownloadQueue.addAll(selectedItems))
+        .whenCompleteAsync((added, failure) -> {
+          if (destroyed.get() || !isAdded() || getView() == null) return;
+          if (failure != null) {
+            String message = failure.getCause() instanceof DownloadQueue.ScheduleUnavailable
+                ? "系统未接受下载任务，请检查后台权限。" : "未能提交下载，请检查存储空间后重试。";
+            Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
+            return;
+          }
+          for (var item : selectedItems) selectedKeys.remove(item.key());
+          refreshQueueState(true);
+          if (added == 0) Toast.makeText(requireContext(),
+              R.string.resource_already_in_downloads, Toast.LENGTH_SHORT).show();
+        }, main);
   }
 
   private void refreshQueueState(boolean forceDownloadedRefresh) {

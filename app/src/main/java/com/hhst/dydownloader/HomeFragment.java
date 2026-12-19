@@ -500,6 +500,7 @@ public class HomeFragment extends Fragment
         () -> {
           boolean hasLocalFiles =
               selected.stream()
+                  .filter(card -> card.taskKey() == null)
                   .map(card -> ResourceActions.resolveLocalMedia(resourceDao, card.item()))
                   .anyMatch(ResourceActions.LocalMedia::canShare);
           mainHandler.post(
@@ -533,9 +534,27 @@ public class HomeFragment extends Fragment
     List<HomeCard> snapshot = new ArrayList<>(cards);
     exec.execute(
         () -> {
-          for (HomeCard card : snapshot) {
-            ResourceActions.deleteResourceItem(resourceDao, card.item(), deleteLocalFiles);
+          var saved = snapshot.stream().filter(card -> card.taskKey() == null).toList();
+          var targets = ResourceActions.deletionTargets(resourceDao,
+              saved.stream().map(card -> card.item().id()).toList(),
+              saved.stream().map(card -> ResourceActions.deletionRevision(
+                  card.item().createTime(), card.item().downloadPath())).toList());
+          boolean success = targets.size() == saved.size();
+          for (int i = 0; success && i < saved.size(); i++) {
+            success = saved.get(i).sameSelectionAs(HomeCard.done(targets.get(i).toResourceItem()));
           }
+          // A queue card only authorizes an action on that exact attempt, never on saved files.
+          for (HomeCard card : snapshot) {
+            if (success && card.taskKey() != null) success = changeTask(card, false);
+          }
+          if (success) {
+            for (var target : targets) {
+              success &= ResourceActions.deleteResourceEntity(resourceDao, target, deleteLocalFiles);
+            }
+          }
+          if (!success) mainHandler.post(() -> {
+            if (isAdded()) android.widget.Toast.makeText(requireContext(), "记录已变更或文件删除失败，请刷新后检查相册权限和保留原件。", android.widget.Toast.LENGTH_LONG).show();
+          });
           mainHandler.post(
               () -> {
                 if (destroyed.get() || !isAdded()) {
@@ -549,9 +568,31 @@ public class HomeFragment extends Fragment
         });
   }
 
+  private static boolean changeTask(HomeCard card, boolean retry) {
+    return card.taskKey() != null && card.state() != HomeCard.State.DONE
+        && DownloadQueue.applyLibraryAction(card.taskKey(), card.queuedAt(),
+            card.state().name(), card.retries(), retry);
+  }
+
+  private void submitTaskAction(HomeCard card, boolean retry) {
+    var executor = dbExecutor;
+    if (executor == null) return;
+    executor.execute(() -> {
+      try {
+        if (!changeTask(card, retry)) mainHandler.post(() -> {
+          if (isAdded()) Toast.makeText(requireContext(), "下载记录已变更，请刷新。", Toast.LENGTH_SHORT).show();
+        });
+      } catch (DownloadQueue.ScheduleUnavailable denied) {
+        mainHandler.post(() -> {
+          if (isAdded()) Toast.makeText(requireContext(), "系统拒绝调度，请检查后台权限。", Toast.LENGTH_LONG).show();
+        });
+      }
+    });
+  }
+
   @Override
   public void onCardRetryClick(HomeCard card) {
-    downloadPermission.runWhenGranted(() -> DownloadQueue.retryTaskFor(card.item()));
+    downloadPermission.runWhenGranted(() -> submitTaskAction(card, true));
   }
 
   @Override
@@ -848,7 +889,7 @@ public class HomeFragment extends Fragment
                   popupMenu.getMenu().findItem(R.id.action_share).setEnabled(false);
                   if (card.state() == HomeCard.State.QUEUED || card.state() == HomeCard.State.DOWNLOADING) {
                     popupMenu.getMenu().add("取消下载").setOnMenuItemClickListener(item -> {
-                      DownloadQueue.removeTasksByExactResourceKeys(java.util.Set.of(card.key()));
+                      submitTaskAction(card, false);
                       return true;
                     });
                   }
