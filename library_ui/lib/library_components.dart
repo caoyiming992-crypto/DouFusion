@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:prism_ui/icons/glyph_icon.dart';
 import 'package:prism_ui/icons/glyphs.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
@@ -73,7 +74,8 @@ class LibraryClip extends StatelessWidget {
 }
 
 class LibraryAvatar extends StatelessWidget {
-  const LibraryAvatar({super.key, this.url});
+  const LibraryAvatar({super.key, this.url,this.size=50});
+ final double size;
   final Uri? url;
 
   @override
@@ -81,7 +83,7 @@ class LibraryAvatar extends StatelessWidget {
     final colors = prism.Theme.of(context).colorScheme;
     const placeholder = Center(child: GlyphIcon(AppGlyphs.account));
     return SizedBox.square(
-      dimension: 50,
+      dimension: size,
       child: prism.Surface(
         shape: prism.AppShape.circle,
         clipBehavior: Clip.antiAlias,
@@ -144,6 +146,12 @@ class _ForegroundAvatars {
   }
 
   Future<Uint8List?> _fetch(Uri url) async {
+    const channel=MethodChannel('doufusion/media-library');
+    try{
+      final local=await channel.invokeMethod<Uint8List>('avatar',{'url':url.toString()});
+      if(local!=null)return local;
+    }on Exception { /* A missing local preview can still be fetched while visible. */ }
+    if(!visible.value)return null;
     final client = _client ??= (HttpClient()
       ..connectionTimeout = const Duration(seconds: 8));
     try {
@@ -160,7 +168,10 @@ class _ForegroundAvatars {
           return null;
         data.add(chunk);
       }
-      return _client == client && data.isNotEmpty ? data.takeBytes() : null;
+      if(_client!=client||data.isEmpty)return null;
+      final result=data.takeBytes();
+      try{await channel.invokeMethod<void>('avatar',{'url':url.toString(),'bytes':result});}on Exception { /* Best-effort persistence. */ }
+      return result;
     } on Exception {
       return null;
     }

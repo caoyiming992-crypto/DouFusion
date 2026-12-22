@@ -412,6 +412,22 @@ public class ResourceActionsTest {
   }
 
   @Test
+  public void consolidationPreservesMixedCoverAndLogicalSize() {
+    var root=entity(1,0,"9300000000123",false,"still.jpg",CardType.ALBUM);
+    root.mediaKind="mixed";
+    root.childrenNum=2;
+    var dao=new InMemoryResourceDao();
+    dao.put(root);
+    dao.put(entity(2,1,"9300000000123#photo:1",true,"still.jpg",CardType.PHOTO));
+    dao.put(entity(3,1,"9300000000123#motion-original:2",true,"sample.mp4",CardType.VIDEO));
+    dao.put(entity(4,1,"9300000000123#photo:2",true,"still2.jpg",CardType.PHOTO));
+    ResourceActions.consolidateTopLevelResources(dao);
+    assertEquals("still.jpg",dao.getByParentId(0).get(0).downloadPath);
+    assertEquals(2,dao.getByParentId(0).get(0).childrenNum);
+    assertEquals(3,dao.getByParentId(1).size());
+  }
+
+  @Test
   public void consolidateTopLevelResources_mergesCoverAndVideoRootsIntoSingleWork() {
     ResourceEntity coverRoot = entity(1L, 0L, "aweme123#cover", false, "cover.jpg", CardType.ALBUM);
     coverRoot.text = "Work";

@@ -1,6 +1,7 @@
 package com.hhst.dydownloader;
 
 import android.app.Activity;
+import com.hhst.dydownloader.library.LibraryLock;
 import android.app.Application;
 import android.os.Bundle;
 import androidx.annotation.NonNull;
@@ -55,6 +56,9 @@ public class DYDownloaderApp extends Application {
           public void onActivityCreated(@NonNull Activity activity, Bundle savedInstanceState) {}
 
           @Override
+          public void onActivityPreStarted(@NonNull Activity activity){LibraryLock.preStart(activity);}
+
+          @Override
           public void onActivityStarted(@NonNull Activity activity) {
             if (startedActivities == 0) {
               clipboardCheckPending = true;
@@ -63,7 +67,7 @@ public class DYDownloaderApp extends Application {
           }
 
           @Override
-          public void onActivityResumed(@NonNull Activity activity) {}
+          public void onActivityResumed(@NonNull Activity activity) {LibraryLock.resumed(activity);}
 
           @Override
           public void onActivityPaused(@NonNull Activity activity) {}
@@ -71,6 +75,7 @@ public class DYDownloaderApp extends Application {
           @Override
           public void onActivityStopped(@NonNull Activity activity) {
             startedActivities = Math.max(0, startedActivities - 1);
+            if (startedActivities == 0 && !activity.isChangingConfigurations()) LibraryLock.background();
             if (startedActivities == 0 && imageCache != null) imageCache.clear();
           }
 
@@ -79,7 +84,7 @@ public class DYDownloaderApp extends Application {
               @NonNull Activity activity, @NonNull Bundle outState) {}
 
           @Override
-          public void onActivityDestroyed(@NonNull Activity activity) {}
+          public void onActivityDestroyed(@NonNull Activity activity) {LibraryLock.destroyed(activity);}
         });
   }
 

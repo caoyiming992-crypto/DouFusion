@@ -11,9 +11,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
 
 @Database(
     entities = {ResourceEntity.class, DownloadTaskEntity.class, LibraryCollection.class,
-        LibraryMembership.class, LibraryCreatorState.class},
+        LibraryMembership.class, LibraryCreatorState.class,AiState.class,AiHit.class,AiUsage.class,PreviewFrame.class},
     views = {LibraryWork.class},
-    version = 13,
+    version = 15,
     exportSchema = false)
 @TypeConverters({Converters.class})
 public abstract class AppDatabase extends RoomDatabase {
@@ -230,9 +230,53 @@ public abstract class AppDatabase extends RoomDatabase {
     }
   };
 
+  static final Migration MIGRATION_13_14 = new Migration(13,14) {
+    @Override public void migrate(@androidx.annotation.NonNull SupportSQLiteDatabase db) {
+      db.execSQL("CREATE TABLE preview_frames(item INTEGER NOT NULL, atMs INTEGER NOT NULL, duration INTEGER NOT NULL, evidence INTEGER NOT NULL, image BLOB NOT NULL, PRIMARY KEY(item,atMs), FOREIGN KEY(item) REFERENCES resources(id) ON DELETE CASCADE)");
+      db.execSQL("CREATE TABLE ai_state(work INTEGER NOT NULL PRIMARY KEY, generation INTEGER NOT NULL, history INTEGER NOT NULL, tries INTEGER NOT NULL, adult INTEGER NOT NULL, provider TEXT NOT NULL, target TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NOT NULL, version TEXT NOT NULL, checkpoint TEXT NOT NULL, FOREIGN KEY(work) REFERENCES resources(id) ON DELETE CASCADE)");
+      db.execSQL("CREATE INDEX index_ai_state_status_history_work ON ai_state(status,history,work)");
+      db.execSQL("CREATE TABLE ai_hit(work INTEGER NOT NULL, item INTEGER NOT NULL, slot INTEGER NOT NULL, atMs INTEGER NOT NULL, manual INTEGER NOT NULL, tag TEXT NOT NULL, frame TEXT NOT NULL, basis TEXT NOT NULL, PRIMARY KEY(work,tag,frame), FOREIGN KEY(work) REFERENCES resources(id) ON DELETE CASCADE)");
+      db.execSQL("CREATE INDEX index_ai_hit_tag_work_frame ON ai_hit(tag,work,frame)");
+      db.execSQL("CREATE TABLE ai_usage(request TEXT NOT NULL PRIMARY KEY, stamp INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, pending INTEGER NOT NULL, cached INTEGER NOT NULL, work INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, amount REAL NOT NULL)");
+    }
+  };
+
+  static final Migration MIGRATION_14_15 = new Migration(14,15) {
+    @Override public void migrate(@NonNull SupportSQLiteDatabase db){
+      createReview(db);
+      // Old unanchored machine results remain searchable only at work level.
+      db.execSQL("UPDATE ai_hit SET frame='work:'||frame WHERE manual=0 AND (item<=0 OR frame IN ('','*') OR atMs< -1)");
+    }
+  };
+  private static void createReview(SupportSQLiteDatabase db){
+    db.execSQL("CREATE TABLE ai_review(work INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,run INTEGER NOT NULL,version TEXT NOT NULL,payload TEXT NOT NULL)");
+    db.execSQL("CREATE TABLE ai_feedback(id INTEGER PRIMARY KEY,work INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE,tag TEXT NOT NULL,scene TEXT NOT NULL,vote INTEGER NOT NULL,prev INTEGER NOT NULL,learn INTEGER NOT NULL)");
+    db.execSQL("CREATE INDEX feedback_lookup ON ai_feedback(tag,scene,work,id)");
+    db.execSQL("CREATE TABLE ai_watch(work INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,n INTEGER NOT NULL,last INTEGER NOT NULL)");
+    db.execSQL("CREATE TABLE ai_trial(work INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,code TEXT UNIQUE NOT NULL,bucket TEXT NOT NULL,split TEXT NOT NULL,labels TEXT,results TEXT NOT NULL DEFAULT '{}')");
+    db.execSQL("CREATE TRIGGER df_review_invalid AFTER DELETE ON ai_state BEGIN DELETE FROM ai_review WHERE work=OLD.work; END");
+    db.execSQL("CREATE TRIGGER df_review_change AFTER UPDATE OF downloadPath,sizeBytes,sourceKey ON resources WHEN OLD.downloadPath IS NOT NEW.downloadPath OR OLD.sizeBytes<>NEW.sizeBytes OR OLD.sourceKey IS NOT NEW.sourceKey BEGIN DELETE FROM ai_feedback WHERE work=CASE WHEN NEW.parentId=0 THEN NEW.id ELSE NEW.parentId END; UPDATE ai_trial SET labels=NULL,results='{}' WHERE work=CASE WHEN NEW.parentId=0 THEN NEW.id ELSE NEW.parentId END; END");
+  }
+
+  // Preserve human corrections. A changed path or replacement cancels the old generation.
+  static final Callback AI_INVALIDATION = new Callback(){
+    @Override public void onCreate(@NonNull SupportSQLiteDatabase db){ createReview(db); }
+    @Override public void onOpen(@androidx.annotation.NonNull SupportSQLiteDatabase db) {
+      db.execSQL("CREATE TRIGGER IF NOT EXISTS df_preview_update AFTER UPDATE OF downloadPath,sizeBytes,sourceKey ON resources WHEN OLD.downloadPath IS NOT NEW.downloadPath OR OLD.sizeBytes<>NEW.sizeBytes OR OLD.sourceKey IS NOT NEW.sourceKey BEGIN DELETE FROM preview_frames WHERE item=NEW.id AND atMs<>-2; END");
+      for(String op:new String[]{"INSERT","DELETE","UPDATE OF downloadPath,createTime,sizeBytes,sourceKey,parentId"}){
+        String r=op.equals("DELETE")?"OLD":"NEW";
+        String condition=op.startsWith("UPDATE")?
+            "OLD.downloadPath IS NOT NEW.downloadPath OR OLD.createTime<>NEW.createTime OR OLD.sizeBytes<>NEW.sizeBytes OR OLD.sourceKey IS NOT NEW.sourceKey OR OLD.parentId<>NEW.parentId":r+".parentId>0";
+        String key="CASE WHEN "+r+".parentId=0 THEN "+r+".id ELSE "+r+".parentId END";
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS df_media_"+op.split(" ")[0]+" AFTER "+op+" ON resources WHEN ("+condition+") BEGIN "
+            +"DELETE FROM ai_state WHERE work="+key+"; DELETE FROM ai_hit WHERE manual=0 AND work="+key+"; END");
+      }
+    }
+  };
+
   static final Migration[] ALL_MIGRATIONS = {
     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-    MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13
+    MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
   };
   private static volatile AppDatabase instance;
 
@@ -259,7 +303,7 @@ public abstract class AppDatabase extends RoomDatabase {
           instance =
               Room.databaseBuilder(
                       context.getApplicationContext(), AppDatabase.class, DATABASE_NAME)
-                  .addMigrations(ALL_MIGRATIONS)
+                  .addMigrations(ALL_MIGRATIONS).addCallback(AI_INVALIDATION)
                   .build();
         }
       }

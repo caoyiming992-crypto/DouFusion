@@ -190,7 +190,8 @@ class _LinkWorkPageState extends State<LinkWorkPage> {
 }
 
 class DownloadQueuePage extends StatefulWidget {
-  const DownloadQueuePage({required this.store, super.key});
+  const DownloadQueuePage({required this.store, super.key,this.failed=false});
+ final bool failed;
   final Store store;
 
   @override
@@ -205,7 +206,7 @@ class _DownloadQueuePageState extends State<DownloadQueuePage> {
     'FAILED': '失败',
     'COMPLETED': '已完成',
   };
-  String status = '';
+  late String status = widget.failed?'FAILED':'';
   late final feed = PageFeed(
     widget.store,
     'queue',
@@ -249,6 +250,7 @@ class _DownloadQueuePageState extends State<DownloadQueuePage> {
         '下载队列',
         back: true,
         actions: [
+        prism.IconButton(tooltip:'解析链接',onPressed:()=>Dashboard(store:widget.store,show:(_){}).submitLink(context),icon:const GlyphIcon(AppGlyphs.link)),
           MenuButton(
             store: widget.store,
             label: statuses[status],
@@ -481,7 +483,7 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
       {};
 
   void refresh() {
-    if (mounted) setState(() => load = read());
+    if (mounted) setState(() { load = read(); });
   }
 
   bool copying = false;
@@ -906,6 +908,7 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                 label: '打开原作品',
                 onPressed: () => action(context, 'original', {'id': id}),
               ),
+              prism.PopupMenuItem(label:'画面与标签',onPressed:()=>_inspect(context,store,[id])),
               prism.PopupMenuItem(label: '校验并补存原件', onPressed: () => retain()),
               prism.PopupMenuItem(
                 label: '重新下载',
@@ -954,7 +957,7 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
             if (snapshot.hasError)
               return Center(
                 child: prism.TextButton(
-                  onPressed: () => setState(() => details = loadDetails()),
+                  onPressed: () => setState(() { details = loadDetails(); }),
                   child: const Text('读取失败，重试'),
                 ),
               );
@@ -1055,6 +1058,8 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                       ),
                     ),
                   ),
+                if(slides.any((s)=>Store.rowList(s['frames']).isNotEmpty))
+                  const SliverToBoxAdapter(child:Padding(padding:EdgeInsets.all(14),child:Text('长按查看已存画面 · 原件不可用时点按可重新关联'))),
                 if (slides.isEmpty)
                   const SliverToBoxAdapter(
                     child: Center(child: Text('没有可用的本地文件')),
@@ -1075,13 +1080,18 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                     itemBuilder: (context, i) {
                       final slide = slides[i];
                       final present = slide['available'] == true;
-                      final bytes = number(slide, 'bytes');
+                      final hasFrames=Store.rowList(slide['frames']).isNotEmpty;
+                      void showFrames()=>pushLibraryPage<void>(context,_SavedFrames(store,slide,(){
+                        Navigator.pop(context);
+                        retain(slide,label(slide,'type'));
+                      }));
+                      final bytes=number(slide,'bytes');
                       final width = number(slide, 'width'),
                           height = number(slide, 'height');
-                      return prism.Card(
+                      return GestureDetector(onLongPress:hasFrames?showFrames:null,child:prism.Card(
                         onPressed: present
                             ? () => preview(slide)
-                            : () => retain(
+                            : hasFrames?showFrames:() => retain(
                                 slide,
                                 "${label(slide, 'type')} ${i + 1}",
                               ),
@@ -1090,8 +1100,8 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                           children: [
                             Expanded(
                               child: LibraryClip(
-                                child: present
-                                    ? Art(number(slide, 'id'))
+                                child: present||hasFrames
+                                    ? Art(number(slide, 'id'),fit:BoxFit.contain)
                                     : const Center(
                                         child: Text(
                                           '原位置不可访问\n点此重新关联',
@@ -1106,7 +1116,7 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    "${label(slide, 'type')} ${i + 1}${present ? '' : ' · 选择原件'}",
+                                    "${label(slide, 'type')} ${i + 1} · ${label(slide,'state',present?'原件可用':'选择原件')}",
                                     style: prism.AppTextStyle.subheadline.of(
                                       context,
                                       emphasized: true,
@@ -1114,8 +1124,7 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                                  if (present &&
-                                      (bytes > 0 || width > 0 && height > 0))
+                                  if (bytes > 0 || width > 0 && height > 0)
                                     FittedBox(
                                       fit: BoxFit.scaleDown,
                                       alignment: Alignment.centerLeft,
@@ -1139,7 +1148,7 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                             ),
                           ],
                         ),
-                      );
+                      ));
                     },
                   ),
                 ),

@@ -5,6 +5,19 @@ import 'package:prism_ui/icons/glyph.dart';
 import 'package:prism_ui/icons/glyphs.dart';
 
 abstract final class AppGlyphs {
+  // DouFusion extensions using Prism's 24-unit vector grid.
+  static const controls = Glyph([
+    GlyphPath('M3 5L6 5M10 5L21 5M3 12L14 12M18 12L21 12M3 19L8 19M12 19L21 19',role:GlyphRole.line),
+    GlyphCircle(8,5,2),GlyphCircle(16,12,2),GlyphCircle(10,19,2)
+  ]);
+  static const light = Glyph([
+    GlyphCircle(12,12,5),
+    GlyphPath('M12 2L12 4M12 20L12 22M2 12L4 12M20 12L22 12M5 5L6.5 6.5M17.5 17.5L19 19M5 19L6.5 17.5M17.5 6.5L19 5',role:GlyphRole.line)
+  ]);
+  static const elapsed = Glyph([GlyphCircle(12,12,9),GlyphPath('M12 6L12 12L16 15',role:GlyphRole.line)]);
+  static const hanger = Glyph([GlyphPath('M9 6A3 3 0 1 1 12 9L12 11L3 17L3 19L21 19L21 17L12 11',role:GlyphRole.line)]);
+  static const sparkle = Glyph([GlyphPath('M10 4L12.5 10L18 13L12.5 16L10 22L7.5 16L2 13L7.5 10Z'),GlyphPath('M18 2L18 8M15 5L21 5',role:GlyphRole.line)]);
+  static const videoBadge = Glyph([GlyphPolyline([GlyphVertex(6,4,1),GlyphVertex(20,12,1),GlyphVertex(6,20,1)],closed:true)]);
   static const photos = Glyph([
     GlyphBox(3, 6.4, 17.6, 21, 2.6),
     GlyphPolyline([

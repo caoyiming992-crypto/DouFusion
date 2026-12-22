@@ -1,0 +1,758 @@
+[
+  {
+    "tag": "个人账号",
+    "source": "builtin",
+    "category": "账号",
+    "mode": "account",
+    "include": "资料明确个人运营",
+    "exclude": "单人出镜",
+    "minEvidence": 1
+  },
+  {
+    "tag": "人像账号",
+    "source": "builtin",
+    "category": "账号",
+    "mode": "account",
+    "include": "用户已有同名博主分类",
+    "exclude": "凭脸自动归类",
+    "minEvidence": 1
+  },
+  {
+    "tag": "自拍账号",
+    "source": "builtin",
+    "category": "账号",
+    "mode": "account",
+    "include": "用户确认账号以自拍为主",
+    "exclude": "仅一条自拍",
+    "minEvidence": 1
+  },
+  {
+    "tag": "官方账号",
+    "source": "builtin",
+    "category": "账号",
+    "mode": "account",
+    "include": "平台机构认证与主体匹配",
+    "exclude": "昵称带官方",
+    "minEvidence": 1
+  },
+  {
+    "tag": "情侣账号",
+    "source": "builtin",
+    "category": "账号",
+    "mode": "account",
+    "include": "主页明确双方共同运营",
+    "exclude": "两人同框",
+    "minEvidence": 1
+  },
+  {
+    "tag": "很久没更新",
+    "source": "builtin",
+    "category": "账号",
+    "mode": "account",
+    "include": "有可靠最近发布时间且超过用户设定天数",
+    "exclude": "本机很久没下载",
+    "minEvidence": 1
+  },
+  {
+    "tag": "模特",
+    "source": "builtin",
+    "category": "账号",
+    "mode": "account",
+    "include": "公开资料自述或用户确认职业",
+    "exclude": "摆拍推职业",
+    "minEvidence": 1
+  },
+  {
+    "tag": "长发",
+    "source": "builtin",
+    "category": "外观",
+    "mode": "visual",
+    "include": "清楚看到发尾过肩",
+    "exclude": "接发不明或披肩遮挡",
+    "minEvidence": 1
+  },
+  {
+    "tag": "短发",
+    "source": "builtin",
+    "category": "外观",
+    "mode": "visual",
+    "include": "发尾在下颌附近或以上",
+    "exclude": "盘发扎起",
+    "minEvidence": 1
+  },
+  {
+    "tag": "眼镜娘",
+    "source": "builtin",
+    "category": "外观",
+    "mode": "visual",
+    "include": "主体佩戴可见光学眼镜",
+    "exclude": "手持、背景、纯墨镜",
+    "minEvidence": 1
+  },
+  {
+    "tag": "纹身",
+    "source": "builtin",
+    "category": "外观",
+    "mode": "visual",
+    "include": "清楚可见皮肤图案，描述纹身效果",
+    "exclude": "衣物印花或断言永久性",
+    "minEvidence": 1
+  },
+  {
+    "tag": "穿丝袜",
+    "source": "builtin",
+    "category": "穿搭",
+    "mode": "visual",
+    "include": "薄袜边缘、透肤织物或袜口明确可辨",
+    "exclude": "暗影、裸腿或长裤",
+    "minEvidence": 1
+  },
+  {
+    "tag": "制服",
+    "source": "builtin",
+    "category": "穿搭",
+    "mode": "visual",
+    "include": "成套制式剪裁及配件",
+    "exclude": "普通衬衫或推断职业",
+    "minEvidence": 1
+  },
+  {
+    "tag": "泳装",
+    "source": "builtin",
+    "category": "穿搭",
+    "mode": "visual",
+    "include": "泳装版型与游泳语境相符",
+    "exclude": "仅场景是沙滩",
+    "minEvidence": 1
+  },
+  {
+    "tag": "旗袍",
+    "source": "builtin",
+    "category": "穿搭",
+    "mode": "visual",
+    "include": "立领、斜襟、盘扣等至少两项",
+    "exclude": "普通修身裙",
+    "minEvidence": 1
+  },
+  {
+    "tag": "汉服",
+    "source": "builtin",
+    "category": "穿搭",
+    "mode": "visual",
+    "include": "传统衣襟结构和配套裙袍明显",
+    "exclude": "古风滤镜",
+    "minEvidence": 1
+  },
+  {
+    "tag": "cosplay",
+    "source": "builtin",
+    "category": "穿搭",
+    "mode": "visual",
+    "include": "可辨识角色化妆造和道具组合",
+    "exclude": "仅染发或制服",
+    "minEvidence": 1
+  },
+  {
+    "tag": "御姐风",
+    "source": "builtin",
+    "category": "风格",
+    "mode": "style",
+    "include": "利落成熟造型与沉稳姿态共同呈现",
+    "exclude": "推测真实年龄",
+    "minEvidence": 1
+  },
+  {
+    "tag": "甜妹",
+    "source": "builtin",
+    "category": "风格",
+    "mode": "style",
+    "include": "明快甜系造型与活泼表情并存",
+    "exclude": "单次微笑或推断年龄",
+    "minEvidence": 1
+  },
+  {
+    "tag": "反差",
+    "source": "builtin",
+    "category": "叙事",
+    "mode": "sequence",
+    "include": "两处有序证据显示同一主体造型或情境明显对照",
+    "exclude": "封面差异、光线变化或不同人物",
+    "minEvidence": 2
+  },
+  {
+    "tag": "日常vlog",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "生活记录视角和连续日常片段",
+    "exclude": "单张摆拍",
+    "minEvidence": 2
+  },
+  {
+    "tag": "情感",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "情绪关系话题贯穿字幕或剧情",
+    "exclude": "偶然表情",
+    "minEvidence": 1
+  },
+  {
+    "tag": "旅行",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "地点游览或旅途记录",
+    "exclude": "普通街景",
+    "minEvidence": 1
+  },
+  {
+    "tag": "健身",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "明确重复力量或体能训练",
+    "exclude": "运动服摆拍",
+    "minEvidence": 2
+  },
+  {
+    "tag": "对镜拍",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "镜面反射、设备与人物位置相符",
+    "exclude": "普通前摄",
+    "minEvidence": 1
+  },
+  {
+    "tag": "跳舞舞蹈",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "多个动作有连贯编舞节奏",
+    "exclude": "单帧姿势",
+    "minEvidence": 2
+  },
+  {
+    "tag": "搞笑",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "明确笑点铺垫或喜剧表演",
+    "exclude": "人物笑了",
+    "minEvidence": 1
+  },
+  {
+    "tag": "音乐",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "器乐演奏、乐谱演示或音乐作品展示为主",
+    "exclude": "猜测背景音乐",
+    "minEvidence": 1
+  },
+  {
+    "tag": "摄影",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "器材拍摄过程、摄影教程或作品展示",
+    "exclude": "普通照片",
+    "minEvidence": 1
+  },
+  {
+    "tag": "知识分享",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "明确步骤、经验或信息讲解",
+    "exclude": "只有标题",
+    "minEvidence": 1
+  },
+  {
+    "tag": "美食",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "成品菜或食材展示为主题",
+    "exclude": "背景餐桌",
+    "minEvidence": 1
+  },
+  {
+    "tag": "游戏",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "游戏实机、界面或玩法展示",
+    "exclude": "动漫外观",
+    "minEvidence": 1
+  },
+  {
+    "tag": "宠物",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "伴侣动物为拍摄主体",
+    "exclude": "背景路过动物",
+    "minEvidence": 1
+  },
+  {
+    "tag": "健身房",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "可见成组训练器械与场地",
+    "exclude": "单个哑铃",
+    "minEvidence": 1
+  },
+  {
+    "tag": "唱歌",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "演唱字幕或表演语境与连续演唱动作相符",
+    "exclude": "仅拿话筒，不能证实音频时标演唱画面",
+    "minEvidence": 2
+  },
+  {
+    "tag": "动漫",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "动画或漫画作品展示为主",
+    "exclude": "单一贴纸",
+    "minEvidence": 1
+  },
+  {
+    "tag": "汽车",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "车辆展示、驾驶或车评为主",
+    "exclude": "路边车辆",
+    "minEvidence": 1
+  },
+  {
+    "tag": "探店",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "店铺和店内体验相互印证",
+    "exclude": "路过招牌",
+    "minEvidence": 1
+  },
+  {
+    "tag": "测评",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "实际使用与评价或对比",
+    "exclude": "单纯展示",
+    "minEvidence": 2
+  },
+  {
+    "tag": "影视",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "影视片段、片名及剧情语境明确",
+    "exclude": "普通自拍",
+    "minEvidence": 1
+  },
+  {
+    "tag": "科技",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "技术原理或创新应用介绍",
+    "exclude": "仅出现手机",
+    "minEvidence": 1
+  },
+  {
+    "tag": "直播带货",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "直播界面和商品讲解或购买组件并存",
+    "exclude": "普通广告",
+    "minEvidence": 1
+  },
+  {
+    "tag": "剧情",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "多镜头存在事件发展或角色互动",
+    "exclude": "随机拼接",
+    "minEvidence": 2
+  },
+  {
+    "tag": "知识科普",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "概念与原理解释或实验验证过程",
+    "exclude": "碎片口号",
+    "minEvidence": 1
+  },
+  {
+    "tag": "瑜伽",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "可辨认瑜伽体式及练习语境",
+    "exclude": "普通伸展",
+    "minEvidence": 1
+  },
+  {
+    "tag": "数码",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "电子产品操作、拆解或介绍",
+    "exclude": "手持自拍手机",
+    "minEvidence": 1
+  },
+  {
+    "tag": "足球",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "足球与踢球动作或比赛同现",
+    "exclude": "球衣",
+    "minEvidence": 1
+  },
+  {
+    "tag": "做饭",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "切配或烹饪操作为主",
+    "exclude": "仅成品菜",
+    "minEvidence": 2
+  },
+  {
+    "tag": "开箱",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "从包装中取出物品过程",
+    "exclude": "成品陈列",
+    "minEvidence": 2
+  },
+  {
+    "tag": "跑步",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "连续跑步步态或跑道训练",
+    "exclude": "站立运动照",
+    "minEvidence": 2
+  },
+  {
+    "tag": "吃播",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "持续进食展示与面向观众互动",
+    "exclude": "普通用餐",
+    "minEvidence": 2
+  },
+  {
+    "tag": "体育",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "明确运动项目训练或比赛",
+    "exclude": "运动品牌",
+    "minEvidence": 1
+  },
+  {
+    "tag": "直播",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "实时互动界面或可靠直播元信息",
+    "exclude": "普通视频字幕",
+    "minEvidence": 1
+  },
+  {
+    "tag": "手工",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "手作工具、材料与制作过程",
+    "exclude": "只有成品",
+    "minEvidence": 2
+  },
+  {
+    "tag": "斯诺克",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "红球彩球布局或可靠赛事标识",
+    "exclude": "普通台球桌",
+    "minEvidence": 1
+  },
+  {
+    "tag": "台球",
+    "source": "builtin",
+    "category": "主题",
+    "mode": "visual",
+    "include": "球桌、球杆及击球场景",
+    "exclude": "仅绿色背景",
+    "minEvidence": 1
+  },
+  {
+    "tag": "黑丝",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "丝袜证据与中性光下黑色同现",
+    "exclude": "深色裤或阴影",
+    "minEvidence": 1
+  },
+  {
+    "tag": "白丝",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "丝袜证据与白色织物同现",
+    "exclude": "过曝或棉袜",
+    "minEvidence": 1
+  },
+  {
+    "tag": "肉色丝袜",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "可见袜边与接近肤色的纱质织物",
+    "exclude": "仅凭肤色",
+    "minEvidence": 1
+  },
+  {
+    "tag": "灰丝",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "灰色袜面和丝袜证据同现",
+    "exclude": "黑袜反光",
+    "minEvidence": 1
+  },
+  {
+    "tag": "网袜",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "腿部袜面清楚可见连续网孔",
+    "exclude": "压缩噪声",
+    "minEvidence": 1
+  },
+  {
+    "tag": "过膝袜",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "袜口清楚位于膝上",
+    "exclude": "袜口被挡",
+    "minEvidence": 1
+  },
+  {
+    "tag": "连裤袜",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "可靠商品标识与穿搭画面相互印证",
+    "exclude": "只见小腿",
+    "minEvidence": 1
+  },
+  {
+    "tag": "衬衫",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "衬衫领与门襟明显",
+    "exclude": "仅白色上衣",
+    "minEvidence": 1
+  },
+  {
+    "tag": "西装",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "驳领与结构化外套",
+    "exclude": "普通夹克",
+    "minEvidence": 1
+  },
+  {
+    "tag": "连衣裙",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "上下连续裙装剪裁",
+    "exclude": "上下装不明",
+    "minEvidence": 1
+  },
+  {
+    "tag": "短裙",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "裙摆在膝上且清晰",
+    "exclude": "裁切看不见裙摆",
+    "minEvidence": 1
+  },
+  {
+    "tag": "牛仔裤",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "丹宁质感和裤型",
+    "exclude": "仅蓝色",
+    "minEvidence": 1
+  },
+  {
+    "tag": "运动装",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "功能性运动套装细节",
+    "exclude": "身处运动场",
+    "minEvidence": 1
+  },
+  {
+    "tag": "高跟鞋",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "鞋跟高度与鞋型可见",
+    "exclude": "踮脚",
+    "minEvidence": 1
+  },
+  {
+    "tag": "长靴",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "靴筒覆盖大段小腿",
+    "exclude": "袜靴分界不清",
+    "minEvidence": 1
+  },
+  {
+    "tag": "黑框眼镜",
+    "source": "extra",
+    "category": "扩展穿搭",
+    "mode": "visual",
+    "include": "眼镜框清晰为黑色",
+    "exclude": "墨镜或阴影",
+    "minEvidence": 1
+  },
+  {
+    "tag": "自拍",
+    "source": "extra",
+    "category": "扩展镜头",
+    "mode": "visual",
+    "include": "手持设备自拍关系明确",
+    "exclude": "看镜头",
+    "minEvidence": 1
+  },
+  {
+    "tag": "全身构图",
+    "source": "extra",
+    "category": "扩展镜头",
+    "mode": "visual",
+    "include": "头脚完整入画",
+    "exclude": "半身",
+    "minEvidence": 1
+  },
+  {
+    "tag": "近景",
+    "source": "extra",
+    "category": "扩展镜头",
+    "mode": "visual",
+    "include": "面部或上半身占画面主体",
+    "exclude": "远景裁切不清",
+    "minEvidence": 1
+  },
+  {
+    "tag": "逆光",
+    "source": "extra",
+    "category": "扩展镜头",
+    "mode": "visual",
+    "include": "可见背后强光与轮廓光",
+    "exclude": "单纯曝光低",
+    "minEvidence": 1
+  },
+  {
+    "tag": "夜景",
+    "source": "extra",
+    "category": "扩展镜头",
+    "mode": "visual",
+    "include": "户外夜幕与灯光共现",
+    "exclude": "室内暗光",
+    "minEvidence": 1
+  },
+  {
+    "tag": "海边",
+    "source": "extra",
+    "category": "扩展镜头",
+    "mode": "visual",
+    "include": "海面与海岸线",
+    "exclude": "泳池",
+    "minEvidence": 1
+  },
+  {
+    "tag": "咖啡厅",
+    "source": "extra",
+    "category": "扩展镜头",
+    "mode": "visual",
+    "include": "咖啡吧台和座位或店内标识",
+    "exclude": "单杯咖啡",
+    "minEvidence": 1
+  },
+  {
+    "tag": "街拍",
+    "source": "extra",
+    "category": "扩展镜头",
+    "mode": "visual",
+    "include": "街道环境中的人物造型拍摄",
+    "exclude": "普通车流",
+    "minEvidence": 1
+  },
+  {
+    "tag": "舞台",
+    "source": "extra",
+    "category": "扩展镜头",
+    "mode": "visual",
+    "include": "表演区域与舞台灯光或幕布",
+    "exclude": "家庭灯带",
+    "minEvidence": 1
+  },
+  {
+    "tag": "变装",
+    "source": "extra",
+    "category": "扩展叙事",
+    "mode": "sequence",
+    "include": "同主体前后服装明显变化",
+    "exclude": "单套服装或滤镜",
+    "minEvidence": 2
+  },
+  {
+    "tag": "妆前妆后",
+    "source": "extra",
+    "category": "扩展叙事",
+    "mode": "sequence",
+    "include": "可靠前后顺序与妆面变化",
+    "exclude": "光线变化",
+    "minEvidence": 2
+  },
+  {
+    "tag": "限制展示",
+    "category": "本地分级",
+    "source": "builtin",
+    "mode": "manual",
+    "minEvidence": 1,
+    "include": "仅按用户选择标记",
+    "exclude": "禁止自动推断"
+  }
+]

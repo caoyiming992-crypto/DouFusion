@@ -66,7 +66,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('公开博主'), findsOneWidget);
       expect(find.text('历史博主'), findsOneWidget);
-      expect(find.textContaining('抖音号 name.888'), findsOneWidget);
+      expect(find.textContaining('@name.888'), findsOneWidget);
       expect(find.textContaining('internal_'), findsNothing);
       await tester.pumpWidget(const prism.PrismApp());
       store.dispose();
@@ -158,7 +158,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('解析链接'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(EditableText), url);
+      await tester.enterText(find.byType(EditableText).last, url);
       await tester.pump();
       expect(requests, isEmpty);
       await tester.tap(find.text('确定'));

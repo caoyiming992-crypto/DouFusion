@@ -23,7 +23,7 @@ public abstract class LibraryDao {
         AND (authorPublicId IS NULL OR authorPublicId<>:publicId)
       """)
   public abstract int updatePublicAccount(String key, String authorId, String publicId);
-  @Query("WITH resolved AS (" + LibraryWork.SNAPSHOTS + """
+  public static final String WORKS = "WITH resolved AS (" + LibraryWork.SNAPSHOTS + """
       )
       SELECT w.* FROM resolved w
       WHERE CASE :kind
@@ -53,7 +53,10 @@ public abstract class LibraryDao {
         WHEN 'smallest' THEN -nullif(w.sizeBytes,0)
         ELSE w.savedAt END DESC, w.savedAt DESC, w.id DESC
       LIMIT :limit OFFSET :offset
-      """)
+      """;
+  @androidx.room.RawQuery
+  public abstract List<LibraryWork.Snapshot> filtered(androidx.sqlite.db.SupportSQLiteQuery query);
+  @Query(WORKS)
   public abstract List<LibraryWork.Snapshot> works(String kind, String author, long since, long collection,
       String search, String orderBy, int limit, int offset);
 
@@ -85,7 +88,7 @@ public abstract class LibraryDao {
   @Query("""
       WITH source AS (
         SELECT w.*, r.authorPublicId FROM library_works w JOIN resources r ON r.id=w.id
-        WHERE w.accountKey<>''
+        WHERE w.accountKey<>'' AND (:members='' OR instr(:members,char(10)||w.accountKey||char(10))>0)
       ), grouped AS (
         SELECT accountKey, substr(accountKey,instr(accountKey,':')+1) authorId, max(platform) platform,
           count(*) works, min(savedAt) firstSaved, max(savedAt) lastSaved, sum(sizeBytes) bytes,
@@ -109,13 +112,16 @@ public abstract class LibraryDao {
         OR instr(lower(publicId),lower(:search))>0)
         AND (:filter<>'favorite' OR favorite)
         AND (:filter<>'pinned' OR pinned)
-      ORDER BY pinned DESC,
+      ORDER BY CASE WHEN :sort<>'home' THEN pinned END DESC,
         CASE WHEN :sort='name' THEN nickname END COLLATE NOCASE,
         CASE :sort WHEN 'first' THEN firstSaved WHEN 'earliest' THEN -firstSaved
           WHEN 'works' THEN works WHEN 'bytes' THEN bytes
           ELSE lastSaved END DESC, lastSaved DESC, accountKey LIMIT :limit OFFSET :offset
       """)
-  public abstract List<Creator> creators(String search, String sort, String filter, int limit, int offset);
+  public abstract List<Creator> creatorsIn(String search, String sort, String filter, int limit, int offset, String members);
+  public List<Creator> creators(String search,String sort,String filter,int limit,int offset) {
+    return creatorsIn(search,sort,filter,limit,offset,"");
+  }
 
   public List<Creator> creators(String search, int limit, int offset) {
     return creators(search, "", "", limit, offset);

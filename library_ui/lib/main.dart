@@ -17,6 +17,12 @@ import 'ui_localizations.dart';
 import 'library_components.dart';
 
 part 'library_pages.dart';
+part 'ai.dart';
+part 'previews.dart';
+part 'visual.dart';
+part 'groups.dart';
+part 'personal.dart';
+part 'review.dart';
 
 typedef RowData = Map<String, Object?>;
 const tabNames = ['首页', '资源', '博主', '收藏', '设置'];
@@ -38,7 +44,7 @@ const mediaTypes = <String, String>{
   'comment': '评论媒体',
   'unknown': '类型未知',
 };
-const primaryKinds = {'': '全部', 'video': '视频', 'still': '静态图', 'motion': '实况'};
+const primaryKinds = {'': '全部', 'video': '视频', 'still': '图片', 'motion': '实况'};
 
 const fineKinds = {
   'image': '单张静态图',
@@ -87,9 +93,28 @@ class Store extends ChangeNotifier {
 
   late final AppLifecycleListener _lifecycle;
 
+  Timer? midnight;
+  void watchDay() {
+    midnight?.cancel();
+    final now = DateTime.now();
+    midnight = Timer(
+      DateTime(now.year, now.month, now.day + 1).difference(now),
+      () {
+        changes.value = {'localDay'};
+        watchDay();
+      },
+    );
+  }
+
   Store() {
+    watchDay();
     _lifecycle = AppLifecycleListener(
+      onResume: () {
+        watchDay();
+        changes.value = {'availability', 'localDay'};
+      },
       onPause: () {
+        midnight?.cancel();
         thumbCache.clear();
         PaintingBinding.instance.imageCache.clear();
       },
@@ -175,6 +200,17 @@ class Store extends ChangeNotifier {
         : options.keys.first;
   }
 
+  Future<void> accent(String? hex) async {
+    await call('setAppearance', {'accent': hex});
+    if (closed) return;
+    if (hex == null) {
+      appearance.remove('accent');
+    } else {
+      appearance['accent'] = hex;
+    }
+    notifyListeners();
+  }
+
   void set(String name, Object value) {
     appearance = {...appearance, name: value};
     notifyListeners();
@@ -239,6 +275,7 @@ class Store extends ChangeNotifier {
   @override
   void dispose() {
     closed = true;
+    midnight?.cancel();
     _lifecycle.dispose();
     channel.setMethodCallHandler(null);
     changes.dispose();
@@ -287,9 +324,12 @@ class _LibraryAppState extends State<LibraryApp> {
       title: 'DouFusion',
       liquidGlass: store.glass,
       localizationsDelegates: const [LibraryUiDelegate()],
-      theme: MediaQuery.platformBrightnessOf(context) == Brightness.dark
-          ? darkTheme
-          : lightTheme,
+      theme: _theme(
+        MediaQuery.platformBrightnessOf(context) == Brightness.dark
+            ? darkTheme
+            : lightTheme,
+        store.appearance['accent'],
+      ),
       builder: (context, child) => prism.ViewScope(
         size: MediaQuery.sizeOf(context),
         isMobile: true,
@@ -684,276 +724,159 @@ class Dashboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LibraryPage(
     children: [
-      const Header('DouFusion'),
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 98),
-          children: [
-            ValueListenableBuilder(
-              valueListenable: store.totals,
-              builder: (context, data, _) => prism.Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          metric(context, data, 'works', '作品'),
-                          metric(context, data, 'creators', '博主'),
-                          metric(context, data, 'bytes', '媒体占用'),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      const prism.Divider(),
-                      for (final (key, title, count, size, glyph) in const [
-                        (
-                          'video',
-                          '视频',
-                          'videos',
-                          'videoBytes',
-                          AppGlyphs.camera,
-                        ),
-                        (
-                          'photosOnly',
-                          '静态作品',
-                          'photoWorks',
-                          'photoBytes',
-                          AppGlyphs.photos,
-                        ),
-                        (
-                          'motion',
-                          '实况与混合',
-                          'lives',
-                          'motionBytes',
-                          AppGlyphs.motion,
-                        ),
-                      ])
-                        prism.PressSurface(
-                          shape: prism.AppShape.sm,
-                          fill: const Color(0x00000000),
-                          minimum: const BoxConstraints(minHeight: 44),
-                          onPressed: () => pushLibraryPage<void>(
-                            context,
-                            WorkPage(
-                              store: store,
-                              initialKind: key,
-                              title: '媒体分类',
+      _Top(
+        'DouFusion',
+        actions: [
+          prism.TextButton(
+            onPressed: () => submitLink(context),
+            child: const Text('解析链接'),
+          ),
+          ValueListenableBuilder(
+            valueListenable: store.totals,
+            builder: (c, row, _) {
+              final failed = number(row, 'failed'),
+                  active = number(row, 'active');
+              return Stack(
+                children: [
+                  _round(
+                    c,
+                    '下载队列',
+                    const GlyphIcon(AppGlyphs.cloudDownload),
+                    () => pushLibraryPage<void>(
+                      c,
+                      DownloadQueuePage(store: store, failed: failed > 0),
+                    ),
+                  ),
+                  if (failed + active > 0)
+                    Positioned(
+                      top: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: failed > 0 ? _ink(c).error : _ink(c).primary,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Text(
+                              '${failed > 0 ? failed : active}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: failed > 0
+                                    ? _ink(c).onError
+                                    : _ink(c).onPrimary,
+                              ),
                             ),
                           ),
-                          child: Row(
-                            children: [
-                              GlyphIcon(
-                                glyph,
-                                size: 21,
-                                color: prism.Theme.of(context)
-                                    .colorScheme
-                                    .primary,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                flex: 5,
-                                child: FittedBox(
-                                  alignment: Alignment.centerLeft,
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    title,
-                                    style: prism.AppTextStyle.subheadline.of(
-                                      context,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 3,
-                                child: Text(
-                                  data.isEmpty
-                                      ? '—'
-                                      : '${number(data, count)} 件',
-                                  textAlign: TextAlign.end,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: prism.AppTextStyle.footnote
-                                      .of(context)
-                                      .copyWith(
-                                        color: prism.Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant,
-                                      ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                flex: 5,
-                                child: Align(
-                                  alignment: Alignment.centerRight,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      data.isEmpty
-                                          ? '—'
-                                          : fileSize(number(data, size)),
-                                      style: prism.AppTextStyle.subheadline.of(
-                                        context,
-                                        emphasized: true,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              const GlyphIcon(Glyphs.chevronForward, size: 14),
-                            ],
-                          ),
                         ),
-                      if (data.isNotEmpty) ...[
-                        const prism.Divider(),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 16,
-                          runSpacing: 6,
-                          children: [
-                            for (final entry in const {
-                              'images': '单图',
-                              'albums': '图集',
-                              'comments': '评论媒体',
-                            }.entries)
-                              Text(
-                                '${entry.value} ${number(data, entry.key)}',
-                                style: prism.AppTextStyle.footnote
-                                    .of(context)
-                                    .copyWith(
-                                      color: prism.Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                    ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 110),
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => pushLibraryPage<void>(
+                context,
+                WorkPage(store: store, searchMode: true),
+              ),
+              child: ExcludeFocus(
+                child: IgnorePointer(
+                  child: _search(context, store, '搜索作品、博主或标签', (_) {}),
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            if (store.effects('press') && store.motion == 'full')
-              Align(
-                alignment: Alignment.center,
-                child: prism.GooSurface(
-                  color: prism.Theme.of(context)
-                      .colorScheme
-                      .surfaceContainerHighest,
-                  glass: store.glass == null
-                      ? null
-                      : prism.LiquidGlassStyle.pill(
-                          prism.Theme.of(context).colorScheme,
-                        ),
-                  child: prism.TonalButtonGroup(
-                    children: [
-                      prism.FilledButton(
-                        onPressed: () => pushLibraryPage<void>(
-                          context,
-                          DownloadQueuePage(store: store),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            GlyphIcon(AppGlyphs.cloudDownload, size: 19),
-                            SizedBox(width: 6),
-                            Text('下载队列'),
-                          ],
-                        ),
-                      ),
-                      prism.FilledButton(
-                        onPressed: () => submitLink(context),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            GlyphIcon(AppGlyphs.link, size: 19),
-                            SizedBox(width: 6),
-                            Text('解析链接'),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  command(
-                    store,
-                    '下载队列',
-                    AppGlyphs.cloudDownload,
-                    () => pushLibraryPage<void>(
-                      context,
-                      DownloadQueuePage(store: store),
-                    ),
-                  ),
-                  command(
-                    store,
-                    '解析链接',
-                    AppGlyphs.link,
-                    () => submitLink(context),
-                  ),
-                ],
-              ),
+            const SizedBox(height: 8),
             ValueListenableBuilder(
               valueListenable: store.totals,
-              builder: (context, data, _) {
-                final active = number(data, 'active'),
-                    failed = number(data, 'failed');
-                if (active == 0 && failed == 0) return const SizedBox.shrink();
-                return Center(
-                  child: prism.TextButton(
-                    onPressed: () => pushLibraryPage<void>(
-                      context,
-                      DownloadQueuePage(store: store),
-                    ),
-                    child: Text(
-                      [
-                        if (active > 0) '下载中 $active',
-                        if (failed > 0) '失败 $failed',
-                      ].join(' · '),
-                    ),
-                  ),
-                );
-              },
-            ),
-            _section(
-              '最近下载',
-              action: prism.TextButton(
-                onPressed: () => show(1),
-                child: const Text('全部资源'),
+              builder: (c, data, _) => _panel(
+                c,
+                Row(
+                  children: [
+                    for (final (k, name, i) in [
+                      ('works', '作品', 1),
+                      ('creators', '博主', 2),
+                      ('bytes', '存储占用', 0),
+                    ]) ...[
+                      if (i != 1)
+                        SizedBox(
+                          height: 32,
+                          width: 1,
+                          child: ColoredBox(
+                            color: _ink(c).onSurface.withValues(alpha: .13),
+                          ),
+                        ),
+                      Expanded(
+                        child: _touch(
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 10,
+                              horizontal: 4,
+                            ),
+                            child: Column(
+                              children: [
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    data.isEmpty
+                                        ? '—'
+                                        : i == 0
+                                        ? fileSize(number(data, k))
+                                        : '${number(data, k)}',
+                                    style: prism.AppTextStyle.title3.of(
+                                      c,
+                                      emphasized: true,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  name,
+                                  style: prism.AppTextStyle.footnote
+                                      .of(c)
+                                      .copyWith(
+                                        color: _ink(c).onSurfaceVariant,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          () => i == 0 ? storage(c, data) : show(i),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
+            _heading(
+              context,
+              '智能分组',
+              icon: AppGlyphs.layers,
+              action: _jump('全部', () => _center(context, store)),
+            ),
+            _HomeGroups(store),
+            _heading(context, '最近下载', action: _jump('全部资源', () => show(1))),
             Recent(store: store),
-            _section(
-              '收藏夹',
-              action: prism.TextButton(
-                onPressed: () => show(3),
-                child: const Text('全部收藏'),
-              ),
-            ),
+            _heading(context, '最近下载的博主', action: _jump('全部', () => show(2))),
+            _PeopleStrip(store),
+            _heading(context, '收藏夹', action: _jump('全部收藏', () => show(3))),
             ValueListenableBuilder(
               valueListenable: store.collections,
-              builder: (context, data, _) => Wrap(
+              builder: (c, rows, _) => Wrap(
                 spacing: 8,
-                runSpacing: 8,
                 children: [
-                  for (final row in data.take(5))
+                  for (final r in rows.take(5))
                     prism.Chip(
-                      label: label(row, 'name'),
-                      onPressed: () => openCollection(context, store, row),
-                    ),
-                  if (data.isEmpty)
-                    prism.TextButton(
-                      onPressed: () => show(3),
-                      child: const Text('管理收藏'),
+                      label: label(r, 'name'),
+                      onPressed: () => openCollection(c, store, r),
                     ),
                 ],
               ),
@@ -963,35 +886,35 @@ class Dashboard extends StatelessWidget {
       ),
     ],
   );
-  Widget metric(BuildContext context, RowData row, String key, String title) =>
-      Expanded(
-        flex: key == 'bytes' ? 3 : 2,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                row.isEmpty
-                    ? '—'
-                    : key == 'bytes'
-                    ? fileSize(number(row, key))
-                    : '${number(row, key)}',
-                style: prism.AppTextStyle.title2.of(context, emphasized: true),
-              ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              title,
-              style: prism.AppTextStyle.footnote
-                  .of(context)
-                  .copyWith(
-                    color: prism.Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          ],
-        ),
-      );
+  void storage(BuildContext c, RowData data) => prism.showSheet<void>(
+    context: c,
+    builder: (s) => ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        _heading(s, '媒体占用 · ${fileSize(number(data, "bytes"))}'),
+        for (final (key, title, count, size) in const [
+          ('video', '视频', 'videos', 'videoBytes'),
+          ('photosOnly', '静态作品', 'photoWorks', 'photoBytes'),
+          ('motion', '实况与混合', 'lives', 'motionBytes'),
+          ('image', '单图', 'images', ''),
+          ('album', '图集', 'albums', ''),
+          ('comment', '评论媒体', 'comments', ''),
+        ])
+          LibraryRow(
+            title: Text('$title · ${number(data, count)} 件'),
+            trailing: size.isEmpty ? null : Text(fileSize(number(data, size))),
+            onTap: () {
+              Navigator.pop(s);
+              pushLibraryPage<void>(
+                c,
+                WorkPage(store: store, initialKind: key, title: title),
+              );
+            },
+          ),
+        const Text('单图、图集及评论与上方分类可能重合，总数按作品计算。'),
+      ],
+    ),
+  );
   Future<void> submitLink(BuildContext context) async {
     unawaited(Store.call('prepareLinkParser'));
     final watch = Stopwatch();
@@ -1028,7 +951,9 @@ class _RecentState extends State<Recent> {
     if (widget.store.changes.value.contains('resources')) refresh();
   }
 
-  void refresh() => setState(() => recent = Store.list('recent'));
+  void refresh() => setState(() {
+    recent = Store.list('recent');
+  });
   @override
   void dispose() {
     widget.store.changes.removeListener(onChange);
@@ -1051,21 +976,122 @@ class _RecentState extends State<Recent> {
           padding: EdgeInsets.symmetric(vertical: 20),
           child: Text('暂无已保存作品'),
         );
-      return Column(
-        spacing: 8,
-        children: [
-          for (final row in data)
-            WorkTile(
-              key: ValueKey(row['id']),
-              row: row,
-              grid: false,
-              open: () => openLocalWork(context, widget.store, row),
-            ),
-        ],
+      final w = (MediaQuery.sizeOf(context).width - 32) / 3;
+      return SizedBox(
+        height: w * 1.37 + 30,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: data.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 4),
+          itemBuilder: (c, i) {
+            final row = data[i];
+            return SizedBox(
+              width: w,
+              child: Column(
+                children: [
+                  Expanded(
+                    child: _Poster(
+                      row,
+                      () => openLocalWork(context, widget.store, row),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  _one(
+                    label(row, 'title', '作品'),
+                    style: prism.AppTextStyle.footnote.of(c),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       );
     },
   );
 }
+
+class _PeopleStrip extends StatefulWidget {
+  const _PeopleStrip(this.store);
+  final Store store;
+  @override
+  State<_PeopleStrip> createState() => _PeopleStripState();
+}
+
+class _PeopleStripState extends State<_PeopleStrip> {
+  Future<List<RowData>> load() =>
+      Store.list('creators', {'home': true, 'sort': 'home'});
+  late Future<List<RowData>> people = load();
+  @override
+  void initState() {
+    super.initState();
+    widget.store.changes.addListener(update);
+  }
+
+  void update() {
+    if (widget.store.changes.value.contains('resources'))
+      setState(() {
+        people = load();
+      });
+  }
+
+  @override
+  void dispose() {
+    widget.store.changes.removeListener(update);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) => FutureBuilder(
+    future: people,
+    builder: (c, s) {
+      final rows = s.data ?? [];
+      if (rows.isEmpty) return Text(s.hasError ? '博主读取失败' : '暂无已保存博主');
+      final w = (MediaQuery.sizeOf(c).width - 24) / 5;
+      return SizedBox(
+        height: w + 26,
+        child: ListView.builder(
+          scrollDirection: Axis.horizontal,
+          itemCount: rows.length,
+          itemBuilder: (c, i) {
+            final row = rows[i];
+            return SizedBox(
+              width: w,
+              child: _touch(
+                Column(
+                  children: [
+                    LibraryAvatar(url: _avatar(row), size: w - 6),
+                    const SizedBox(height: 4),
+                    _one(
+                      label(row, 'name', '昵称缺失'),
+                      style: prism.AppTextStyle.footnote.of(c),
+                    ),
+                  ],
+                ),
+                () => _creator(c, widget.store, row),
+              ),
+            );
+          },
+        ),
+      );
+    },
+  );
+}
+
+Uri? _avatar(RowData row) {
+  final uri = Uri.tryParse(label(row, 'avatar'));
+  return uri?.isScheme('https') == true ? uri : null;
+}
+
+void _creator(BuildContext c, Store store, RowData row) =>
+    pushLibraryPage<void>(
+      c,
+      WorkPage(
+        store: store,
+        author: label(row, 'key'),
+        title: label(row, 'name', '博主作品'),
+        creator: row,
+      ),
+    );
 
 class Art extends StatelessWidget {
   const Art(this.id, {super.key, this.coverRef, this.fit = BoxFit.cover});
@@ -1135,7 +1161,10 @@ class WorkTile extends StatelessWidget {
     final kind = mediaTypes[label(row, 'kind')] ?? '媒体';
     final count = number(row, 'count');
     final source = row['comment'] == true ? '评论 · ' : '';
-    final badge = '$source$kind${count > 1 ? ' $count' : ''}';
+    final hit = _map(row['match']);
+    final badge = hit.isNotEmpty
+        ? '${hit["tag"]} · ${_point(hit)}'
+        : '$source$kind${count > 1 ? ' $count' : ''}';
     final bytes = number(row, 'size');
     final author = label(row, 'author');
     final size = bytes > 0 ? fileSize(bytes) : '';
@@ -1223,7 +1252,9 @@ class WorkTile extends StatelessWidget {
         ],
       ],
     );
-    final art = Art(number(row, 'id'), coverRef: row['coverRef'] as String?);
+    final art = hit.isNotEmpty
+        ? _frame(hit)
+        : Art(number(row, 'id'), coverRef: row['coverRef'] as String?);
     final actionIcon = selected
         ? prism.Surface(
             color: colors.surfaceContainerHighest,
@@ -1460,13 +1491,14 @@ class _LibraryFeed extends StatelessWidget {
     required this.tile,
     this.controls = const [],
     this.grid = false,
+    this.dense = false,
     this.docked = false,
   });
   final PageFeed feed;
   final String empty;
   final IndexedWidgetBuilder tile;
   final List<Widget> controls;
-  final bool grid, docked;
+  final bool grid, docked, dense;
 
   @override
   Widget build(BuildContext context) {
@@ -1512,8 +1544,22 @@ class _LibraryFeed extends StatelessWidget {
               return SliverMainAxisGroup(
                 slivers: [
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                    sliver: grid
+                    padding: dense
+                        ? const EdgeInsets.fromLTRB(5, 4, 5, 0)
+                        : const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                    sliver: dense
+                        ? SliverGrid.builder(
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 3,
+                                  childAspectRatio: .8,
+                                  mainAxisSpacing: 4,
+                                  crossAxisSpacing: 4,
+                                ),
+                            itemCount: feed.rows.length,
+                            itemBuilder: tile,
+                          )
+                        : grid
                         ? SliverGrid.builder(
                             gridDelegate:
                                 SliverGridDelegateWithMaxCrossAxisExtent(
@@ -1594,12 +1640,18 @@ class WorkPage extends StatefulWidget {
     required this.store,
     this.author = '',
     this.initialKind = '',
+    this.select = false,
+    this.searchMode = false,
+    this.initialRule = const {},
+    this.nested = false,
     this.collection = 0,
     this.title = '资源',
     this.creator,
   });
   final Store store;
   final String author, title, initialKind;
+  final bool searchMode, nested, select;
+  final RowData initialRule;
   final int collection;
   final RowData? creator;
   @override
@@ -1607,6 +1659,16 @@ class WorkPage extends StatefulWidget {
 }
 
 class _WorkPageState extends State<WorkPage> {
+  bool searching = false;
+  late RowData visual = widget.initialRule;
+  late bool multi = widget.select;
+  bool get standalone =>
+      widget.nested ||
+      widget.searchMode ||
+      widget.initialRule.isNotEmpty ||
+      widget.collection != 0 ||
+      widget.author.isNotEmpty ||
+      widget.initialKind.isNotEmpty;
   final chosen = <int, String>{};
   late String kind = widget.initialKind;
   static const orders = {
@@ -1618,7 +1680,7 @@ class _WorkPageState extends State<WorkPage> {
     'smallest': '体积从小到大',
   };
   late String sort = store.order('workOrder', orders);
-  bool filtersOpen = false;
+
   int days = 0;
 
   void refilter(VoidCallback update) {
@@ -1631,8 +1693,33 @@ class _WorkPageState extends State<WorkPage> {
   }
 
   late String author = widget.author;
-  int since = 0;
-  late bool grid = store.appearance['workLayout'] != 'list';
+  late String layout = label(store.appearance, 'workLayout', 'dense');
+  bool get grid => layout != 'list';
+  RowData get scope => {
+    'kind': kind,
+    'author': author,
+    'collection': widget.collection,
+    'days': days,
+    'q': feed.search.text.trim(),
+  };
+  Future<void> group() async {
+    final rule = await _center(
+      context,
+      store,
+      scope: scope,
+      initial: visual,
+      pick: true,
+    );
+    if (!mounted || rule == null) return;
+    if (rule.isEmpty) {
+      feed.search.clear();
+      searching = false;
+      resetFilters(clearKind: true);
+    } else {
+      refilter(() => visual = rule);
+    }
+  }
+
   Store get store => widget.store;
   late final feed = PageFeed(
     store,
@@ -1640,12 +1727,15 @@ class _WorkPageState extends State<WorkPage> {
     500,
     (tables) =>
         tables.contains('resources') ||
+        (tables.any(_groupTables.contains) &&
+            (visual.isNotEmpty || searching || days > 0)) ||
         (widget.collection != 0 && tables.contains('library_memberships')),
     filter: () => {
       'kind': kind,
       'author': author,
       'collection': widget.collection,
-      'since': since,
+      if (visual.isNotEmpty) 'rule': visual,
+      'days': days,
       'sort': sort,
     },
   );
@@ -1665,28 +1755,44 @@ class _WorkPageState extends State<WorkPage> {
   @override
   Widget build(BuildContext context) => LibraryPage(
     children: [
-      Header(
+      _Top(
         chosen.isEmpty ? widget.title : '已选 ${chosen.length} 项',
-        back:
-            widget.collection != 0 ||
-            widget.author.isNotEmpty ||
-            widget.initialKind.isNotEmpty,
+        back: standalone,
         actions: [
-          if (chosen.isNotEmpty)
-            prism.IconButton(
-              tooltip: '取消多选',
-              onPressed: () => setState(chosen.clear),
-              icon: const GlyphIcon(AppGlyphs.close),
+          _round(
+            context,
+            layout == 'dense'
+                ? '双列布局'
+                : grid
+                ? '列表布局'
+                : '三列布局',
+            GlyphIcon(
+              layout == 'dense'
+                  ? AppGlyphs.dashboard
+                  : grid
+                  ? AppGlyphs.layers
+                  : AppGlyphs.resources,
             ),
-          prism.IconButton(
-            key: const ValueKey('work-layout'),
-            tooltip: grid ? '列表布局' : '网格布局',
-            onPressed: () {
-              setState(() => grid = !grid);
-              store.rememberView('workLayout', grid ? 'grid' : 'list');
+            () {
+              setState(
+                () => layout = switch (layout) {
+                  'dense' => 'grid',
+                  'grid' => 'list',
+                  _ => 'dense',
+                },
+              );
+              store.rememberView('workLayout', layout);
               if (feed.scroll.hasClients) feed.scroll.jumpTo(0);
             },
-            icon: GlyphIcon(grid ? AppGlyphs.layers : AppGlyphs.dashboard),
+          ),
+          _round(
+            context,
+            multi ? '取消多选' : '多选',
+            GlyphIcon(multi ? Glyphs.close : Glyphs.check),
+            () => setState(() {
+              multi = !multi;
+              chosen.clear();
+            }),
           ),
         ],
       ),
@@ -1698,6 +1804,10 @@ class _WorkPageState extends State<WorkPage> {
           child: Wrap(
             spacing: 4,
             children: [
+              prism.TextButton(
+                onPressed: () => _inspect(context, store, chosen.keys.toList()),
+                child: const Text('智能整理'),
+              ),
               prism.TextButton(
                 onPressed: () => addTo(context, store, chosen.keys.toList()),
                 child: const Text('加入收藏夹'),
@@ -1720,12 +1830,10 @@ class _WorkPageState extends State<WorkPage> {
       _LibraryFeed(
         feed: feed,
         grid: grid,
+        dense: layout == "dense",
         tile: tile,
         empty: '暂无符合条件的资源',
-        docked:
-            widget.collection == 0 &&
-            widget.author.isEmpty &&
-            widget.initialKind.isEmpty,
+        docked: !standalone,
         controls: [
           if (widget.creator case final creator?)
             Padding(
@@ -1747,202 +1855,295 @@ class _WorkPageState extends State<WorkPage> {
               ),
             ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: prism.SearchField(
+            padding: const EdgeInsets.symmetric(horizontal: 13),
+            child: _search(
+              context,
+              store,
+              '搜索作品、博主或标签',
+              (v) {
+                searching = v.isNotEmpty;
+                feed.onSearch(v);
+              },
               controller: feed.search,
-              onChanged: feed.onSearch,
-              hintText: '搜索作品或博主',
+              focus: widget.searchMode,
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-            child: RepaintBoundary(
-              child: prism.SegmentedControl<String>(
-                size: prism.TonalButtonSize.bar,
-                stretches: true,
-                segments: [
-                  for (final entry in primaryKinds.entries)
-                    (entry.key, entry.value),
-                ],
-                value: parentKind(kind),
-                onChanged: chooseKind,
-              ),
+            padding: const EdgeInsets.fromLTRB(13, 6, 13, 5),
+            child: _segment(
+              context,
+              store,
+              primaryKinds,
+              parentKind(kind),
+              chooseKind,
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
+            padding: const EdgeInsets.fromLTRB(12, 1, 12, 6),
+            child: Row(
+              spacing: 6,
               children: [
-                _OrderMenu(store, orders, sort, (value) {
-                  store.rememberView('workOrder', value);
-                  refilter(() => sort = value);
-                }),
-                prism.Chip(
-                  label: filterLabel,
-                  selected: filtersOpen,
-                  opensMenu: !filtersOpen,
-                  onPressed: () => setState(() => filtersOpen = !filtersOpen),
-                ),
-                if (hasFilters)
-                  prism.TextButton(
-                    onPressed: resetFilters,
-                    child: const Text('重置'),
+                Expanded(
+                  flex: 5,
+                  child: _primary(
+                    context,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            GlyphIcon(
+                              AppGlyphs.layers,
+                              color: _ink(context).onPrimary,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(visual.isEmpty ? '智能分组' : '已选分组'),
+                            GlyphIcon(
+                              Glyphs.chevronForward,
+                              color: _ink(context).onPrimary,
+                              size: 13,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    group,
                   ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _OrderMenu(store, orders, sort, (value) {
+                      store.rememberView('workOrder', value);
+                      refilter(() => sort = value);
+                    }),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: _touch(
+                    _panel(
+                      context,
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              hasFilters ? '筛选 $filterCount' : '筛选',
+                              style: prism.AppTextStyle.subheadline.of(
+                                context,
+                                emphasized: true,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      shape: prism.AppShape.full,
+                    ),
+                    filterSheet,
+                  ),
+                ),
               ],
             ),
           ),
-          LibraryDisclosure(
-            key: const ValueKey('media-filters'),
-            store: store,
-            open: filtersOpen,
-            builder: (context) => SizedBox(
-              width: double.infinity,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    MenuButton(
-                      store: store,
-                      label: fineKinds[kind] ?? '细分类型',
-                      items: [
-                        for (final entry in fineKinds.entries)
-                          prism.PopupMenuItem(
-                            label: entry.value,
-                            checked: kind == entry.key,
-                            onPressed: () => chooseKind(entry.key),
-                          ),
-                      ],
-                    ),
-                    if (widget.author.isEmpty)
-                      prism.Chip(
-                        label: author.isEmpty ? '全部博主' : '已选博主',
-                        opensMenu: true,
-                        onPressed: pickAuthor,
-                      ),
-                    MenuButton(
-                      store: store,
-                      label: days == 0 ? '全部日期' : '近 $days 天',
-                      items: [
-                        for (final d in const [0, 7, 30])
-                          prism.PopupMenuItem(
-                            label: d == 0 ? '全部日期' : '最近 $d 天',
-                            checked: days == d,
-                            onPressed: () => selectSince(d),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
+          if (visual.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Expanded(child: _one(_summary(visual))),
+                  prism.TextButton(
+                    onPressed: () => refilter(() => visual = {}),
+                    child: const Text('移除分组'),
+                  ),
+                ],
               ),
             ),
-          ),
+        ],
+      ),
+    ],
+  );
+  void filterSheet() => _sheet(context, store, filters);
+  Widget filters(BuildContext sheet) => ListView(
+    key: const ValueKey('media-filters'),
+    padding: const EdgeInsets.all(16),
+    children: [
+      _heading(
+        sheet,
+        '筛选',
+        action: prism.TextButton(
+          onPressed: () {
+            Navigator.pop(sheet);
+            resetFilters();
+          },
+          child: const Text('清空'),
+        ),
+      ),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final e in fineKinds.entries)
+            prism.Chip(
+              label: e.value,
+              selected: e.key == kind,
+              onPressed: () {
+                Navigator.pop(sheet);
+                chooseKind(e.key == kind ? '' : e.key);
+              },
+            ),
+        ],
+      ),
+      if (widget.author.isEmpty)
+        LibraryRow(
+          title: Text(author.isEmpty ? '全部博主' : '已选择博主'),
+          onTap: () {
+            Navigator.pop(sheet);
+            pickAuthor();
+          },
+          trailing: const GlyphIcon(Glyphs.chevronForward),
+        ),
+      _section('下载日期 · 本地自然日'),
+      Wrap(
+        spacing: 5,
+        children: [
+          for (final d in [0, 7, 30, 90])
+            prism.Chip(
+              label: d == 0 ? '全部日期' : '近 $d 天',
+              selected: days == d,
+              onPressed: () {
+                Navigator.pop(sheet);
+                refilter(() => days = d);
+              },
+            ),
         ],
       ),
     ],
   );
   Widget tile(BuildContext context, int i) {
     final row = feed.rows[i], id = number(row, 'id');
+    void open() {
+      if (multi || chosen.isNotEmpty) return toggle(row);
+      if (row['match'] != null) {
+        _playHit(context, store, _map(row['match']), fallback: row);
+        return;
+      }
+      openLocalWork(context, store, row);
+    }
+
+    final more = MenuButton(
+      overMedia: grid,
+      store: store,
+      items: [
+        prism.PopupMenuItem(
+          label: '画面与标签',
+          onPressed: () => _inspect(context, store, [id]),
+        ),
+        if (row['match'] != null)
+          prism.PopupMenuItem(
+            label: '作品详情',
+            onPressed: () => openLocalWork(context, store, row),
+          ),
+        prism.PopupMenuItem(
+          label: '收藏或取消收藏',
+          glyph: AppGlyphs.star,
+          onPressed: () => favorite(id),
+        ),
+        prism.PopupMenuItem(
+          label: '加入收藏夹或标签',
+          glyph: AppGlyphs.listAdd,
+          onPressed: () => addTo(context, store, [id]),
+        ),
+        if (widget.collection > 0)
+          prism.PopupMenuItem(
+            label: '从当前收藏夹移除',
+            onPressed: () => action(context, 'membership', {
+              'id': widget.collection,
+              'ids': [id],
+              'add': false,
+            }),
+          ),
+        prism.PopupMenuItem(
+          label: '打开原作品',
+          glyph: AppGlyphs.openExternal,
+          onPressed: () async {
+            if (await Store.call('original', {'id': id}) == false &&
+                context.mounted) {
+              await modal(
+                context,
+                store: store,
+                title: '原作品链接不可用',
+                message: '当前记录未保存可识别的作品编号。',
+              );
+            }
+          },
+        ),
+        prism.PopupMenuItem(
+          label: '分享文件',
+          onPressed: () => action(context, 'share', {
+            'ids': [id],
+          }),
+        ),
+        prism.PopupMenuItem(
+          label: '删除',
+          danger: true,
+          onPressed: () => remove(context, store, {id: label(row, 'revision')}),
+        ),
+        prism.PopupMenuItem(label: '多选', onPressed: () => toggle(row)),
+      ],
+    );
+    if (layout == 'dense')
+      return KeyedSubtree(
+        key: ValueKey(id),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _Poster(
+              row,
+              open,
+              selected: chosen.containsKey(id),
+              hold: multi ? () => toggle(row) : null,
+              menu: store.effects('menu') && !multi ? more.items : null,
+            ),
+            if (!store.effects('menu') && !multi)
+              Positioned(top: 0, right: 0, child: more),
+          ],
+        ),
+      );
     return WorkTile(
       key: ValueKey(id),
       row: row,
       grid: grid,
-      byPublication: sort == 'published' || sort == 'publishedOldest',
+      byPublication: sort.startsWith('published'),
       selected: chosen.containsKey(id),
-      open: () =>
-          chosen.isEmpty ? openLocalWork(context, store, row) : toggle(row),
+      open: open,
       hold: () => toggle(row),
-      more: MenuButton(
-        overMedia: grid,
-        store: store,
-        items: [
-          prism.PopupMenuItem(
-            label: '收藏或取消收藏',
-            glyph: AppGlyphs.star,
-            onPressed: () => favorite(id),
-          ),
-          prism.PopupMenuItem(
-            label: '加入收藏夹或标签',
-            glyph: AppGlyphs.listAdd,
-            onPressed: () => addTo(context, store, [id]),
-          ),
-          if (widget.collection > 0)
-            prism.PopupMenuItem(
-              label: '从当前收藏夹移除',
-              onPressed: () => action(context, 'membership', {
-                'id': widget.collection,
-                'ids': [id],
-                'add': false,
-              }),
-            ),
-          prism.PopupMenuItem(
-            label: '打开原作品',
-            glyph: AppGlyphs.openExternal,
-            onPressed: () async {
-              if (await Store.call('original', {'id': id}) == false &&
-                  context.mounted) {
-                await modal(
-                  context,
-                  store: store,
-                  title: '原作品链接不可用',
-                  message: '当前记录未保存可识别的作品编号。',
-                );
-              }
-            },
-          ),
-          prism.PopupMenuItem(
-            label: '分享文件',
-            onPressed: () => action(context, 'share', {
-              'ids': [id],
-            }),
-          ),
-          prism.PopupMenuItem(
-            label: '删除',
-            danger: true,
-            onPressed: () =>
-                remove(context, store, {id: label(row, 'revision')}),
-          ),
-        ],
-      ),
+      more: more,
     );
   }
 
   void toggle(RowData row) => setState(() {
+    multi = true;
     final id = number(row, 'id');
     if (chosen.remove(id) == null) chosen[id] = label(row, 'revision');
   });
   int get filterCount =>
+      (visual.isEmpty ? 0 : 1) +
       (fineKinds.containsKey(kind) ? 1 : 0) +
       (days > 0 ? 1 : 0) +
       (author != widget.author ? 1 : 0);
   bool get hasFilters => filterCount > 0;
-  String get filterLabel {
-    if (!hasFilters) return '筛选';
-    if (filterCount > 1 || filtersOpen) return '筛选 · $filterCount';
-    return fineKinds[kind] ?? (days > 0 ? '近 $days 天' : '已选博主');
-  }
-
-  void resetFilters() => refilter(() {
-    if (fineKinds.containsKey(kind)) kind = '';
+  void resetFilters({bool clearKind = false}) => refilter(() {
+    visual = {};
+    if (clearKind || fineKinds.containsKey(kind)) kind = widget.initialKind;
     author = widget.author;
-    days = since = 0;
+    days = 0;
   });
-  void selectSince(int value) {
-    if (days == value) return;
-    refilter(() {
-      days = value;
-      since = value == 0
-          ? 0
-          : DateTime.now()
-                .subtract(Duration(days: value))
-                .millisecondsSinceEpoch;
-    });
-  }
-
   Future<void> pickAuthor() async {
     final key = await pushLibraryPage<String>(
       context,
@@ -2074,7 +2275,15 @@ Future<bool> remove(
 }
 
 class CreatorPage extends StatefulWidget {
-  const CreatorPage({super.key, required this.store, this.picker = false});
+  const CreatorPage({
+    super.key,
+    required this.store,
+    this.picker = false,
+    this.group = "",
+    this.manage = false,
+  });
+  final String group;
+  final bool manage;
   final Store store;
   final bool picker;
   @override
@@ -2093,6 +2302,32 @@ class _CreatorPageState extends State<CreatorPage> {
   static const filters = {'': '全部博主', 'favorite': '已收藏', 'pinned': '已置顶'};
   late String sort = widget.store.order('creatorOrder', sorts);
   String filter = '';
+  late bool stacks =
+      !widget.picker && widget.store.appearance['creatorLayout'] != 'detail';
+  void sortBy(String v) {
+    if (v == sort) return;
+    widget.store.rememberView('creatorOrder', v);
+    applyFilter(() => sort = v);
+  }
+
+  void sortPanel() => prism.showSheet<void>(
+    context: context,
+    builder: (c) => ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        for (final e in sorts.entries)
+          LibraryRow(
+            title: Text(e.value),
+            trailing: e.key == sort ? const GlyphIcon(Glyphs.check) : null,
+            onTap: () {
+              Navigator.pop(c);
+              sortBy(e.key);
+            },
+          ),
+      ],
+    ),
+  );
+
   void applyFilter(VoidCallback change) {
     setState(change);
     feed.resetView();
@@ -2104,8 +2339,14 @@ class _CreatorPageState extends State<CreatorPage> {
     360,
     (tables) =>
         tables.contains('resources') ||
-        tables.contains('library_creator_state'),
-    filter: () => {'sort': sort, 'filter': filter},
+        tables.contains('library_creator_state') ||
+        tables.contains('creatorGroups'),
+    filter: () => {
+      'sort': sort,
+      'filter': filter,
+      'covers': stacks,
+      'creatorGroup': widget.group,
+    },
   );
 
   @override
@@ -2123,11 +2364,42 @@ class _CreatorPageState extends State<CreatorPage> {
   @override
   Widget build(BuildContext context) => LibraryPage(
     children: [
-      Header(widget.picker ? '筛选博主' : '博主', back: widget.picker),
+      _Top(
+        widget.picker
+            ? '筛选博主'
+            : widget.manage
+            ? '管理博主分类'
+            : widget.group.isEmpty
+            ? '博主'
+            : widget.group,
+        back: widget.picker || widget.manage || widget.group.isNotEmpty,
+        actions: [
+          if (!widget.picker)
+            _touch(
+              Row(
+                children: [
+                  if (widget.group.isEmpty)
+                    ValueListenableBuilder(
+                      valueListenable: widget.store.totals,
+                      builder: (c, row, _) => Text(
+                        row.isEmpty ? '—' : '${number(row, "creators")}',
+                        style: prism.AppTextStyle.headline
+                            .of(c)
+                            .copyWith(color: _ink(c).onSurfaceVariant),
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  const GlyphIcon(Glyphs.sort),
+                ],
+              ),
+              sortPanel,
+            ),
+        ],
+      ),
       _LibraryFeed(
         feed: feed,
         tile: creatorTile,
-        docked: !widget.picker,
+        docked: !widget.picker && !widget.manage && widget.group.isEmpty,
         empty: filter == 'favorite'
             ? '还没有收藏的博主'
             : filter == 'pinned'
@@ -2135,153 +2407,202 @@ class _CreatorPageState extends State<CreatorPage> {
             : '暂无符合条件的博主',
         controls: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: prism.SearchField(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 7),
+            child: _search(
+              context,
+              widget.store,
+              '搜索昵称或抖音号',
+              feed.onSearch,
               controller: feed.search,
-              hintText: '博主昵称或抖音号',
-              onChanged: feed.onSearch,
             ),
           ),
-          if (widget.picker) dialogAction(context, '全部博主', ''),
-          if (!widget.picker)
+          if (widget.picker)
+            dialogAction(context, '全部博主', '')
+          else ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: _segment(
+                context,
+                widget.store,
+                filters,
+                filter,
+                (v) => applyFilter(() => filter = v),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 2, 10, 3),
+              child: Row(
                 children: [
-                  RepaintBoundary(
-                    child: prism.SegmentedControl<String>(
-                      size: prism.TonalButtonSize.bar,
-                      stretches: true,
-                      segments: [
-                        for (final entry in filters.entries)
-                          (entry.key, entry.value),
+                  _touch(
+                    Row(
+                      children: [
+                        Text(
+                          sorts[sort]!,
+                          style: prism.AppTextStyle.subheadline.of(
+                            context,
+                            emphasized: true,
+                          ),
+                        ),
+                        const GlyphIcon(Glyphs.chevronDown, size: 15),
                       ],
-                      value: filter,
-                      onChanged: (value) {
-                        if (value != filter) applyFilter(() => filter = value);
-                      },
                     ),
+                    sortPanel,
                   ),
-                  const SizedBox(height: 6),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: _OrderMenu(widget.store, sorts, sort, (value) {
-                      widget.store.rememberView('creatorOrder', value);
-                      applyFilter(() => sort = value);
-                    }),
+                  const Spacer(),
+                  prism.IconButton(
+                    tooltip: '切换博主布局',
+                    icon: GlyphIcon(
+                      stacks ? AppGlyphs.dashboard : AppGlyphs.layers,
+                    ),
+                    onPressed: () {
+                      widget.store.rememberView(
+                        'creatorLayout',
+                        stacks ? 'detail' : 'stack',
+                      );
+                      applyFilter(() => stacks = !stacks);
+                    },
                   ),
                 ],
               ),
             ),
+          ],
         ],
       ),
     ],
   );
-
-  Widget creatorTile(BuildContext context, int index) {
-    final row = feed.rows[index];
-    final avatar = Uri.tryParse(label(row, 'avatar'));
-    final publicId = label(row, 'publicId');
-    final compact = _compactCaption(context);
-    final badges = <Widget>[
-      if (row['pinned'] == true) ...[
-        Semantics(label: '置顶', child: GlyphIcon(Glyphs.pin, size: 15)),
-      ],
-      if (row['favorite'] == true) ...[
-        Semantics(label: '已收藏', child: GlyphIcon(AppGlyphs.star, size: 15)),
-      ],
-    ];
-    final card = prism.Card(
-      child: LibraryRow(
-        leading: LibraryAvatar(
-          url: avatar?.isScheme('https') == true ? avatar : null,
-        ),
-        title: Row(
-          spacing: 5,
-          children: [
-            Flexible(
-              child: Text(
-                label(row, 'name', '昵称缺失'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: prism.AppTextStyle.body.of(context, emphasized: true),
+  Widget creatorTile(BuildContext c, int index) {
+    final row = feed.rows[index], publicId = label(row, 'publicId');
+    final small = MediaQuery.sizeOf(c).width < 390 || _compactCaption(c);
+    final covers = (row['covers'] as List? ?? [])
+        .take(small ? 1 : 3)
+        .cast<int>()
+        .toList();
+    final glyphStyle = prism.AppTextStyle.footnote
+        .of(c)
+        .copyWith(color: _ink(c).onSurfaceVariant);
+    final menu = creatorMenu(c, row);
+    final card = _panel(
+      c,
+      _touch(
+        Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            children: [
+              LibraryAvatar(
+                url: _avatar(row),
+                size: stacks ? (small ? 58 : 76) : 52,
               ),
-            ),
-            if (!compact) ...badges,
-          ],
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (publicId.isNotEmpty)
-              Text(
-                '抖音号 $publicId',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: prism.AppTextStyle.footnote.of(context),
-              ),
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 8,
-              runSpacing: 1,
-              children: [
-                Text(
-                  "${number(row, 'works')} 件作品",
-                  style: prism.AppTextStyle.footnote.of(context),
-                ),
-                if (compact) ...badges,
-                Text(
-                  fileSize(number(row, 'bytes')),
-                  style: prism.AppTextStyle.footnote.of(context),
-                ),
-              ],
-            ),
-            FittedBox(
-              alignment: Alignment.centerLeft,
-              fit: BoxFit.scaleDown,
-              child: Text(
-                sort == 'earliest' || sort == 'first'
-                    ? '首次下载 ${date(number(row, 'first'))}'
-                    : '最近下载 ${date(number(row, 'last'))}',
-                style: prism.AppTextStyle.footnote
-                    .of(context)
-                    .copyWith(
-                      color: prism.Theme.of(context)
-                          .colorScheme
-                          .onSurfaceVariant,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: _one(
+                            label(row, 'name', '昵称缺失'),
+                            style: prism.AppTextStyle.headline
+                                .of(c)
+                                .copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (row['pinned'] == true)
+                          const GlyphIcon(Glyphs.pin, size: 14),
+                        if (row['favorite'] == true)
+                          const GlyphIcon(
+                            AppGlyphs.star,
+                            color: Color(0xffed9300),
+                            size: 16,
+                          ),
+                      ],
                     ),
-              ),
-            ),
-          ],
-        ),
-        onTap: () => widget.picker
-            ? Navigator.pop(context, label(row, 'key'))
-            : pushLibraryPage<void>(
-                context,
-                WorkPage(
-                  store: widget.store,
-                  author: label(row, 'key'),
-                  title: label(row, 'name', '博主作品'),
-                  creator: row,
+                    if (publicId.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      _one(
+                        stacks ? '@$publicId' : '抖音号 $publicId',
+                        style: glyphStyle,
+                      ),
+                    ],
+                    const SizedBox(height: 3),
+                    _one('${number(row, "works")} 件作品', style: glyphStyle),
+                    if (!stacks)
+                      Text(
+                        '${fileSize(number(row, "bytes"))} · ${date(number(row, sort == "first" || sort == "earliest" ? "first" : "last"))}',
+                        style: glyphStyle,
+                      ),
+                  ],
                 ),
               ),
-        trailing: widget.picker
-            ? null
-            : MenuButton(store: widget.store, items: creatorMenu(context, row)),
+              if (stacks && covers.isNotEmpty)
+                SizedBox(
+                  height: 80,
+                  width: 67 + 46.0 * (covers.length - 1),
+                  child: Stack(
+                    children: [
+                      for (int i = covers.length - 1; i >= 0; i--)
+                        Positioned(
+                          right: 4 + (covers.length - 1 - i) * 46.0,
+                          top: 2 + i * 2.0,
+                          child: Transform.rotate(
+                            angle: covers.length == 1 ? 0 : (i - 1) * .08,
+                            child: DecoratedBox(
+                              decoration: ShapeDecoration(
+                                shape: prism.AppShape.sm,
+                                color: _ink(c).surface,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(1),
+                                child: SizedBox(
+                                  width: 61 - i * 2.0,
+                                  height: 76 - i * 2.0,
+                                  child: LibraryClip(
+                                    child: Art(
+                                      covers[i],
+                                      key: ValueKey(covers[i]),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              if (!widget.picker && (!stacks || !widget.store.effects('menu')))
+                MenuButton(store: widget.store, items: menu),
+            ],
+          ),
+        ),
+        () {
+          if (widget.picker) {
+            Navigator.pop(c, label(row, 'key'));
+            return;
+          }
+          if (widget.manage) {
+            _editCreator(c, widget.store, row);
+            return;
+          }
+          _creator(c, widget.store, row);
+        },
       ),
     );
     return widget.picker || !widget.store.effects('menu')
         ? card
         : prism.ContextMenuRegion(
             key: ValueKey(row['key']),
-            menuBuilder: (_) => creatorMenu(context, row),
+            menuBuilder: (_) => menu,
             child: card,
           );
   }
 
   List<prism.PopupMenuItem> creatorMenu(BuildContext context, RowData row) => [
+    prism.PopupMenuItem(
+      label: '博主分类与标签',
+      onPressed: () => _editCreator(context, widget.store, row),
+    ),
     prism.PopupMenuItem(
       label: row['favorite'] == true ? '取消收藏博主' : '收藏博主',
       onPressed: () => update(
@@ -2618,14 +2939,52 @@ class _SettingsPageState extends State<SettingsPage> {
     'motion': ('动画', [('off', '关闭'), ('fast', '快速'), ('full', '完整弹性')]),
   };
 
+  bool aiOpen = false;
   @override
-  Widget build(BuildContext context) => LibraryPage(
+  Widget build(BuildContext context) => PopScope(
+    canPop: !aiOpen || !TickerMode.valuesOf(context).enabled,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped && mounted && TickerMode.valuesOf(context).enabled)
+        setState(() => aiOpen = false);
+    },
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(offstage: aiOpen, child: settings(context)),
+        if (aiOpen) AiPage(store, onBack: () => setState(() => aiOpen = false)),
+      ],
+    ),
+  );
+  Widget settings(BuildContext context) => LibraryPage(
     children: [
       const Header('设置'),
       Expanded(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
           children: [
+            _section('智能整理'),
+            prism.Card(
+              padding: EdgeInsets.zero,
+              child: LibraryRow(
+                leading: const GlyphIcon(AppGlyphs.layers),
+                title: const Text('AI 智能分析'),
+                subtitle: const Text('画面标签、分组和用量预算'),
+                trailing: const GlyphIcon(Glyphs.chevronForward),
+                onTap: () => setState(() => aiOpen = true),
+              ),
+            ),
+            const SizedBox(height: 8),
+            prism.Card(
+              padding: EdgeInsets.zero,
+              child: LibraryRow(
+                leading: const GlyphIcon(AppGlyphs.photos),
+                title: const Text('预览与隐私'),
+                subtitle: const Text('永久图库、原件保留和应用锁'),
+                trailing: const GlyphIcon(Glyphs.chevronForward),
+                onTap: () =>
+                    pushLibraryPage<void>(context, PreviewSettings(store)),
+              ),
+            ),
             _section('下载与存储'),
             prism.Card(
               padding: EdgeInsets.zero,
@@ -2655,6 +3014,15 @@ class _SettingsPageState extends State<SettingsPage> {
             _section('外观与动效'),
             prism.Card(
               padding: EdgeInsets.zero,
+              child: LibraryRow(
+                title: const Text('主题色'),
+                trailing: Text(label(store.appearance, 'accent', '默认')),
+                onTap: () => pushLibraryPage<void>(context, _Palette(store)),
+              ),
+            ),
+            const SizedBox(height: 8),
+            prism.Card(
+              padding: EdgeInsets.zero,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -2674,23 +3042,27 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          prism.SegmentedControl<String>(
-                            size: prism.TonalButtonSize.bar,
-                            stretches: true,
-                            segments:
-                                key == 'motion' && _compactCaption(context)
-                                ? const [
-                                    ('off', '关闭'),
-                                    ('fast', '快速'),
-                                    ('full', '弹性'),
-                                  ]
-                                : segments,
-                            value: label(
-                              store.appearance,
-                              key,
-                              Store.defaults[key] as String,
+                          _glassBar(
+                            context,
+                            store,
+                            prism.SegmentedControl<String>(
+                              size: prism.TonalButtonSize.bar,
+                              stretches: true,
+                              segments:
+                                  key == 'motion' && _compactCaption(context)
+                                  ? const [
+                                      ('off', '关闭'),
+                                      ('fast', '快速'),
+                                      ('full', '弹性'),
+                                    ]
+                                  : segments,
+                              value: label(
+                                store.appearance,
+                                key,
+                                Store.defaults[key] as String,
+                              ),
+                              onChanged: (value) => store.set(key, value),
                             ),
-                            onChanged: (value) => store.set(key, value),
                           ),
                         ],
                       ],
