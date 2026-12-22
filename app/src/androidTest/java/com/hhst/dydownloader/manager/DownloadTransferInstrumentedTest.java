@@ -96,6 +96,29 @@ public class DownloadTransferInstrumentedTest {
     }
   }
 
+  @Test public void declaredPngDoesNotOverrideJpegOrLeakAPendingRow() throws Exception {
+    var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    assertTrue(context.getPackageName().endsWith(".dfai01lab"));
+    var resolver = context.getContentResolver();
+    var uri = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+    var args = new android.os.Bundle();
+    args.putInt(android.provider.MediaStore.QUERY_ARG_MATCH_PENDING, android.provider.MediaStore.MATCH_ONLY);
+    args.putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, "owner_package_name=?");
+    args.putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, new String[]{context.getPackageName()});
+    int prior;
+    try(var rows = resolver.query(uri,new String[]{"_id"},args,null)){prior=rows.getCount();}
+    try (var network = new TestServer(null, 30); var activity = ActivityScenario.launch(MainActivity.class)) {
+      runDownload(activity, context, network, "wrongExtension");
+      assertEquals(1,network.hits("/declared.png"));
+      try(var rows = resolver.query(uri,new String[]{"_id"},args,null)){assertEquals(prior,rows.getCount());}
+      var dao = AppDatabase.getDatabase(context).resourceDao();
+      var child = dao.getByParentId(downloadedRoot).get(0);
+      assertEquals("image/jpeg",resolver.getType(android.net.Uri.parse(child.downloadPath)));
+      StorageReferenceUtils.delete(context,child.downloadPath);
+      dao.deleteWork(downloadedRoot);
+    }
+  }
+
   @Test public void mixedAlbumStartsBothLivePartsAndSavesOriginalsInOrder() throws Exception {
     assumeTrue(NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted("127.0.0.1"));
     var livePair = new CountDownLatch(2);
@@ -161,6 +184,10 @@ public class DownloadTransferInstrumentedTest {
     }
   }
 
+  // Keep roots alive until after the sample set. Deleting them on completion cascades the
+  // analysis state away before JobScheduler can observe it.
+  private long downloadedRoot;
+  private final java.util.ArrayList<String> savedKeys=new java.util.ArrayList<>();
   @Test public void savesTwoPhotosMixedAlbumAndVideoThroughTheQueue() throws Exception {
     assumeTrue(NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted("127.0.0.1"));
     boolean benchmark = "true".equals(InstrumentationRegistry.getArguments().getString("dfp_benchmark"));
@@ -171,9 +198,30 @@ public class DownloadTransferInstrumentedTest {
       Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
       BridgeSettings.prefs(context).edit().putInt("concurrency", 4).putBoolean("motion_photo", true).apply();
       List<String> modes = focus ? List.of("mixed") : benchmark
-          ? List.of("single", "photos", "many", "live", "mixed", "video", "large")
+          ? List.of("single", "photos", "many", "live", "mixed", "video", "direct", "large", "commentPhoto", "commentVideo")
           : List.of("photos", "mixed", "video");
-      for (String mode : modes) measure(activity, context, network, mode, mode, runs);
+      var arg=InstrumentationRegistry.getArguments();
+      String load=arg.getString("load","off");
+      if (!load.equals("off")) com.hhst.dydownloader.library.Load231.start(context,load);
+      try {
+      for (String mode : modes) {
+        if (arg.getString("only","").isEmpty() || arg.getString("only").equals(mode))
+          measure(activity, context, network, mode, mode, benchmark&&mode.equals("live")?11:runs);
+      }
+      if(!load.equals("off"))com.hhst.dydownloader.library.Load231.end(context);
+      } finally {
+        var dao=AppDatabase.getDatabase(context).resourceDao();
+        for (String key:savedKeys){
+          var root=dao.getBySourceKey(Platform.DOUYIN,key);
+          if(root==null)continue;
+          for(var child:dao.getByParentId(root.id)){
+            StorageReferenceUtils.delete(context,child.downloadPath);
+            dao.deleteById(child.id);
+          }
+          StorageReferenceUtils.delete(context,root.downloadPath);
+          dao.deleteById(root.id);
+        }
+      }
       if (benchmark && "true".equals(InstrumentationRegistry.getArguments().getString("dfp_concurrency"))) {
         for (int workers : new int[]{1, 2, 4, 6}) {
           BridgeSettings.prefs(context).edit().putInt("concurrency", workers).apply();
@@ -187,9 +235,13 @@ public class DownloadTransferInstrumentedTest {
   private void measure(ActivityScenario<MainActivity> activity, Context context, TestServer server,
       String mode, String label, int runs) throws Exception {
     var samples = new long[runs];
-    for (int i = 0; i < runs; i++) samples[i] = runDownload(activity, context, server, mode);
+    for (int i = 0; i < runs; i++) {
+      samples[i] = runDownload(activity, context, server, mode);
+      if(runs>1)com.hhst.dydownloader.library.Load231.gap(i,downloadedRoot);
+    }
     if(runs == 11) System.out.println("DFP_FIRST "+label+" "+samples[0]);
     long[] recorded = runs == 1 ? samples : Arrays.copyOfRange(samples, 1, runs);
+    System.out.println("DF231_RAW "+label+" "+Arrays.toString(samples));
     Arrays.sort(recorded);
     System.out.println("DFP_TRANSFER " + label + " median_ms=" + recorded[recorded.length / 2]
         + " samples=" + Arrays.toString(recorded));
@@ -199,14 +251,16 @@ public class DownloadTransferInstrumentedTest {
 
   private long runDownload(ActivityScenario<MainActivity> activity, Context context,
       TestServer server, String mode) throws Exception {
-    String key = "dfp-transfer-" + UUID.randomUUID();
+    String key = "dfp-transfer-" + (mode.startsWith("comment")?":comment:":"") + UUID.randomUUID();
     String photo = server.url("/photo.jpg");
     String still = server.url("/still.jpg");
     String motion = server.url("/motion.mp4");
     String video = server.url("/video.mp4");
     String unavailable = server.url("/unavailable.mp4");
     List<String> urls = switch (mode) {
-      case "single" -> List.of(photo);
+      case "single", "commentPhoto" -> List.of(photo);
+      case "wrongExtension" -> List.of(server.url("/declared.png"));
+      case "commentVideo","direct" -> List.of(video);
       case "photos" -> List.of(photo, still);
       case "many" -> java.util.stream.IntStream.range(0, 8)
           .mapToObj(i -> server.url("/photo-" + i + ".jpg")).toList();
@@ -216,7 +270,7 @@ public class DownloadTransferInstrumentedTest {
       default -> List.of(unavailable, unavailable, video);
     };
     int expectedFailures = server.unavailableRequests;
-    boolean imagePost = !mode.equals("video") && !mode.equals("large");
+    boolean imagePost = !mode.equals("direct") && !mode.equals("commentVideo") && !mode.equals("video") && !mode.equals("large");
     var firstLive = new ResourceItem(Platform.DOUYIN, null, 0L, 0, "", "",
         CardType.VIDEO, 0L, 1, true, server.url("/still1.jpg"), null, key + "#live:1", List.of(urls.get(0)),
         true, "", "");
@@ -241,6 +295,7 @@ public class DownloadTransferInstrumentedTest {
     DownloadQueue.addListener(listener);
     try {
       long start = SystemClock.elapsedRealtime();
+      com.hhst.dydownloader.library.Load231.submitted(start);
       activity.onActivity(host -> assertEquals(1, DownloadQueue.addAll(List.of(item))));
       var task = finished.poll(15, TimeUnit.SECONDS);
       long elapsed = SystemClock.elapsedRealtime() - start;
@@ -254,7 +309,7 @@ public class DownloadTransferInstrumentedTest {
       var children = dao.getByParentId(root.id);
       if (imagePost) {
         switch (mode) {
-          case "single", "photos", "many" -> {
+          case "single","commentPhoto","wrongExtension", "photos", "many" -> {
             assertEquals(urls.size(), children.size());
             assertBytes(context, children.get(0), server.photo);
             if (mode.equals("photos")) assertBytes(context, children.get(1), server.still);
@@ -292,19 +347,12 @@ public class DownloadTransferInstrumentedTest {
           }
         }
       }
+      downloadedRoot=root.id;
       return elapsed;
     } finally {
       DownloadQueue.removeListener(listener);
       DownloadQueue.removeTasksByExactResourceKeys(Set.of(item.key()));
-      var root = dao.getBySourceKey(Platform.DOUYIN, key);
-      if (root != null) {
-        for (ResourceEntity child : dao.getByParentId(root.id)) {
-          StorageReferenceUtils.delete(context, child.downloadPath);
-          dao.deleteById(child.id);
-        }
-        StorageReferenceUtils.delete(context, root.downloadPath);
-        dao.deleteById(root.id);
-      }
+      savedKeys.add(key);
     }
   }
 
@@ -342,7 +390,7 @@ public class DownloadTransferInstrumentedTest {
 
     TestServer(CountDownLatch livePair, int delayMs) throws IOException {
       try (var asset = InstrumentationRegistry.getInstrumentation().getContext().getAssets()
-          .open("thumbnail-fixture.mp4")) {
+          .open("ai-motion-fixture.mp4")) {
         video = asset.readAllBytes();
       }
       int boxSize = 24 * 1024 * 1024;
@@ -401,6 +449,8 @@ public class DownloadTransferInstrumentedTest {
     private static byte[] jpeg(int color) {
       var image = Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888);
       image.eraseColor(color);
+      var mark=new android.graphics.Paint();mark.setColor(Color.WHITE);
+      new android.graphics.Canvas(image).drawRect(20,20,50,92,mark);
       var output = new ByteArrayOutputStream();
       image.compress(Bitmap.CompressFormat.JPEG, 95, output);
       image.recycle();

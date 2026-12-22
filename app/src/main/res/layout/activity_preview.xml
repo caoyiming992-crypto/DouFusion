@@ -231,6 +231,16 @@
 
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/previewEdit"
+        android:layout_width="wrap_content" android:layout_height="48dp"
+        android:layout_marginEnd="8dp" android:paddingHorizontal="12dp"
+        android:background="@drawable/bg_preview_overlay"
+        android:gravity="center" android:text="@string/preview_correct"
+        android:visibility="gone" android:textColor="@android:color/white"
+        app:layout_constraintTop_toTopOf="@id/previewClose"
+        app:layout_constraintEnd_toStartOf="@id/previewClose" />
+
     <androidx.appcompat.widget.AppCompatImageButton
         android:id="@+id/previewClose"
         android:layout_width="48dp"

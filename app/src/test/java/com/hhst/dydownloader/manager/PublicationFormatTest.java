@@ -4,6 +4,16 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public class PublicationFormatTest {
+  @Test public void earlyReservationOnlyForMatchingConcretePath() {
+    assertEquals("image/jpeg",PublicationFormat.hint("/a.B.JPG",true));
+    assertEquals("image/webp",PublicationFormat.hint("/p.webp",true));
+    assertEquals("video/mp4",PublicationFormat.hint("/video.mp4",false));
+    assertEquals("",PublicationFormat.hint("/a.jpg",false));
+    assertEquals("",PublicationFormat.hint("/video",true));
+    assertEquals("",PublicationFormat.hint("/mp4.jpg/clip",false));
+    assertEquals("",PublicationFormat.hint("/video.mp4",true));
+  }
+
   @Test public void nameMatchesInspectedTypeEvenWithMisleadingUrl() throws Exception {
     for (String suffix : new String[] {"png", "webp", "avif", "heic", "heif", "gif", "bmp", "tiff"}) {
       assertEquals("end_02_original." + suffix, PublicationFormat.filename("end_02_original.jpg", "image/" + suffix));

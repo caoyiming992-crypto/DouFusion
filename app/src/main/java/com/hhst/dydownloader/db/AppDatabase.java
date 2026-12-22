@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
     entities = {ResourceEntity.class, DownloadTaskEntity.class, LibraryCollection.class,
         LibraryMembership.class, LibraryCreatorState.class,AiState.class,AiHit.class,AiUsage.class,PreviewFrame.class},
     views = {LibraryWork.class},
-    version = 15,
+    version = 17,
     exportSchema = false)
 @TypeConverters({Converters.class})
 public abstract class AppDatabase extends RoomDatabase {
@@ -248,6 +248,51 @@ public abstract class AppDatabase extends RoomDatabase {
       db.execSQL("UPDATE ai_hit SET frame='work:'||frame WHERE manual=0 AND (item<=0 OR frame IN ('','*') OR atMs< -1)");
     }
   };
+  static final Migration MIGRATION_15_16 = insightUpgrade(null);
+  static Migration insightUpgrade(Context context){return new Migration(15,16) {
+    @Override public void migrate(@NonNull SupportSQLiteDatabase db){
+      createInsights(db);
+      db.execSQL("UPDATE ai_state SET status=CASE WHEN status='分析中' THEN '请求结果未知，请核账后手动重试' ELSE '旧队列待报价' END WHERE history=1 AND status IN ('待分析','分析中','提取中','限流','预算不足，等待调整或重置')");
+      String words=context==null?"":context.getSharedPreferences("ai_library",0).getString("words","");
+      for(String[] pair:new String[][]{{"跳舞","舞蹈"},{"跳舞舞蹈","舞蹈"},{"穿丝袜","丝袜"}}){
+        String old=pair[0],tag=pair[1];
+        if(words.matches("(?s).*\""+old+"\"\\s*:.*"))continue;
+        // Keep the latest explicit decision. Record source spelling even on a collision.
+        db.execSQL("INSERT INTO df_alias_log SELECT work,tag,'"+tag+"',frame,manual,basis FROM ai_hit WHERE tag='"+old+"'");
+        db.execSQL("UPDATE ai_feedback SET tag='"+tag+"' WHERE tag='"+old+"'");
+        db.execSQL("UPDATE OR IGNORE ai_hit SET tag='"+tag+"' WHERE tag='"+old+"'");
+        db.execSQL("UPDATE ai_hit SET manual=coalesce((SELECT vote FROM ai_feedback f WHERE f.work=ai_hit.work AND f.tag='"+tag+"' AND vote<>0 ORDER BY id DESC LIMIT 1),min(manual,(SELECT manual FROM ai_hit o WHERE o.work=ai_hit.work AND o.tag='"+old+"' AND o.frame='*'))) WHERE tag='"+tag+"' AND frame='*' AND EXISTS(SELECT 1 FROM ai_hit o WHERE o.work=ai_hit.work AND o.tag='"+old+"' AND o.frame='*')");
+        db.execSQL("DELETE FROM ai_hit WHERE tag='"+old+"'");
+      }
+    }
+  };}
+  private static void createInsights(SupportSQLiteDatabase db){
+    db.execSQL("CREATE TABLE df_alias_log(work INTEGER REFERENCES resources(id) ON DELETE CASCADE,original TEXT,canonical TEXT,frame TEXT,manual INTEGER,basis TEXT)");
+    db.execSQL("CREATE TABLE df_profile(work INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,features TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,stamp INTEGER NOT NULL,partial INTEGER NOT NULL,candidates INTEGER NOT NULL)");
+    db.execSQL("CREATE TABLE df_compare(work INTEGER REFERENCES resources(id) ON DELETE CASCADE,trial TEXT NOT NULL,stamp INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(work,trial))");
+    db.execSQL("CREATE TABLE df_order(work INTEGER PRIMARY KEY REFERENCES ai_state(work) ON DELETE CASCADE,generation INTEGER NOT NULL,scope TEXT NOT NULL,parameters TEXT NOT NULL,cap REAL NOT NULL)");
+    db.execSQL("CREATE TABLE df_cost(request TEXT PRIMARY KEY REFERENCES ai_usage(request) ON DELETE CASCADE,scope TEXT NOT NULL,bucket TEXT NOT NULL,estimate REAL NOT NULL,reserve REAL NOT NULL,price TEXT NOT NULL)");
+    db.execSQL("CREATE INDEX df_price ON df_cost(bucket)");
+    db.execSQL("CREATE INDEX df_budget ON df_cost(scope)");
+    db.execSQL("CREATE INDEX IF NOT EXISTS df_usage ON ai_usage(provider,stamp)");
+    db.execSQL("CREATE TABLE df_prediction(work INTEGER NOT NULL REFERENCES df_profile(work) ON DELETE CASCADE,tag TEXT NOT NULL,stamp INTEGER NOT NULL,version TEXT NOT NULL,score REAL NOT NULL,threshold REAL NOT NULL,eligible INTEGER NOT NULL,applied INTEGER NOT NULL,detail TEXT NOT NULL,PRIMARY KEY(work,tag))");
+    db.execSQL("CREATE TABLE df_answer(feedback INTEGER PRIMARY KEY REFERENCES ai_feedback(id) ON DELETE CASCADE,tag TEXT NOT NULL,author TEXT NOT NULL,fingerprint TEXT NOT NULL,positive INTEGER NOT NULL,vote INTEGER NOT NULL,threshold REAL NOT NULL,UNIQUE(tag,author),UNIQUE(tag,fingerprint))");
+    db.execSQL("CREATE TABLE df_private(tag TEXT PRIMARY KEY NOT NULL,enabled INTEGER NOT NULL)");
+    db.execSQL("CREATE TABLE df_training(seq INTEGER PRIMARY KEY,work INTEGER UNIQUE NOT NULL REFERENCES resources(id) ON DELETE CASCADE,verify INTEGER NOT NULL,done INTEGER DEFAULT 0 NOT NULL)");
+    db.execSQL("CREATE TABLE df_history(batch INTEGER PRIMARY KEY,rev INTEGER,cursor INTEGER DEFAULT 0,last INTEGER,checked INTEGER DEFAULT 0,added INTEGER DEFAULT 0,removed INTEGER DEFAULT 0,same INTEGER DEFAULT 0,skipped INTEGER DEFAULT 0,state TEXT,error TEXT DEFAULT '')");
+    db.execSQL("CREATE TABLE df_prior(batch INTEGER,work INTEGER REFERENCES resources(id) ON DELETE CASCADE,snapshot TEXT NOT NULL,PRIMARY KEY(batch,work))");
+    db.execSQL("CREATE INDEX df_feedback_by_tag ON ai_feedback(work,tag,id)");
+    db.execSQL("CREATE TABLE df_issue(work INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,task INTEGER,provider TEXT,model TEXT,stage TEXT,code TEXT,reason TEXT,stamp INTEGER,finished INTEGER,scope TEXT,billing TEXT,advice TEXT)");
+    db.execSQL("CREATE TABLE df_elapsed(work INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,ms INTEGER)");
+    db.execSQL("CREATE TABLE df_revision(n INTEGER NOT NULL)");
+    db.execSQL("INSERT INTO df_revision VALUES(0)");
+    for(String table:new String[]{"ai_feedback","df_private","df_answer"})for(String op:new String[]{"INSERT","UPDATE","DELETE"})
+      db.execSQL("CREATE TRIGGER rev_"+table+"_"+op+" AFTER "+op+" ON "+table+" BEGIN UPDATE df_revision SET n=n+1; END");
+    db.execSQL("CREATE INDEX df_prior_work ON df_prior(work)");
+    db.execSQL("CREATE INDEX df_check ON df_answer(tag,threshold)");
+    db.execSQL("CREATE TRIGGER df_profile_change AFTER DELETE ON ai_state BEGIN DELETE FROM df_profile WHERE work=OLD.work; DELETE FROM df_compare WHERE work=OLD.work; DELETE FROM df_issue WHERE work=OLD.work; DELETE FROM df_prior WHERE work=OLD.work; END");
+    db.execSQL("CREATE TRIGGER df_compare_change AFTER UPDATE OF downloadPath,sizeBytes,sourceKey ON resources WHEN OLD.downloadPath IS NOT NEW.downloadPath OR OLD.sizeBytes IS NOT NEW.sizeBytes OR OLD.sourceKey IS NOT NEW.sourceKey BEGIN DELETE FROM df_compare WHERE work=CASE WHEN NEW.parentId=0 THEN NEW.id ELSE NEW.parentId END; DELETE FROM df_profile WHERE work=CASE WHEN NEW.parentId=0 THEN NEW.id ELSE NEW.parentId END; DELETE FROM df_prior WHERE work=CASE WHEN NEW.parentId=0 THEN NEW.id ELSE NEW.parentId END; END");
+  }
   private static void createReview(SupportSQLiteDatabase db){
     db.execSQL("CREATE TABLE ai_review(work INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,run INTEGER NOT NULL,version TEXT NOT NULL,payload TEXT NOT NULL)");
     db.execSQL("CREATE TABLE ai_feedback(id INTEGER PRIMARY KEY,work INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE,tag TEXT NOT NULL,scene TEXT NOT NULL,vote INTEGER NOT NULL,prev INTEGER NOT NULL,learn INTEGER NOT NULL)");
@@ -259,8 +304,30 @@ public abstract class AppDatabase extends RoomDatabase {
   }
 
   // Preserve human corrections. A changed path or replacement cancels the old generation.
+  static final Migration MIGRATION_16_17 = new Migration(16,17) {
+    @Override public void migrate(@NonNull SupportSQLiteDatabase db){
+      createDevice(db);
+      db.execSQL("UPDATE ai_state SET status=CASE WHEN status='分析中' OR EXISTS (SELECT 1 FROM ai_usage u WHERE u.work=ai_state.work AND u.pending=1) THEN '请求结果未知，请核账后手动重试' WHEN checkpoint<>'' THEN '部分完成' ELSE '旧队列待报价' END WHERE history=1 AND status IN ('待分析','提取中','分析中','限流','预算不足，等待调整或重置')");
+    }
+  };
+  private static void createDevice(SupportSQLiteDatabase db){
+    db.execSQL("DROP TRIGGER IF EXISTS df_review_change");
+    db.execSQL("CREATE TABLE df_reply(request TEXT PRIMARY KEY REFERENCES ai_usage(request) ON DELETE CASCADE,work INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE,generation INTEGER,stamp INTEGER,content TEXT,trace TEXT,outcome TEXT)");
+    db.execSQL("CREATE INDEX df_reply_order ON df_reply(work,stamp)");
+    db.execSQL("CREATE TABLE df_edits(feedback INTEGER PRIMARY KEY REFERENCES ai_feedback(id) ON DELETE CASCADE,batch INTEGER NOT NULL,stamp INTEGER NOT NULL)");
+    db.execSQL("CREATE TABLE df_consent(scope TEXT PRIMARY KEY,stamp INTEGER,provider TEXT,model TEXT,amount TEXT,plan TEXT)");
+    db.execSQL("CREATE TABLE df_cover(tag TEXT PRIMARY KEY,work INTEGER REFERENCES resources(id) ON DELETE CASCADE)");
+    db.execSQL("CREATE TABLE df_media(work INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,revision INTEGER NOT NULL)");
+    db.execSQL("CREATE INDEX IF NOT EXISTS df_bill_work ON ai_usage(work,pending)");
+    for(String op:new String[]{"INSERT","DELETE","UPDATE OF downloadPath,createTime,sizeBytes,sourceKey,parentId"}){
+      String ref=op.equals("DELETE")?"OLD":"NEW";
+      String when=op.startsWith("UPDATE")?"OLD.downloadPath IS NOT NEW.downloadPath OR OLD.createTime<>NEW.createTime OR OLD.sizeBytes<>NEW.sizeBytes OR OLD.sourceKey IS NOT NEW.sourceKey OR OLD.parentId<>NEW.parentId":ref+".parentId>0";
+      String id="CASE WHEN "+ref+".parentId=0 THEN "+ref+".id ELSE "+ref+".parentId END";
+      db.execSQL("CREATE TRIGGER df_media_"+ref+op.charAt(0)+" AFTER "+op+" ON resources WHEN ("+when+") AND EXISTS(SELECT 1 FROM resources WHERE id="+id+") AND (EXISTS(SELECT 1 FROM df_profile WHERE work="+id+") OR EXISTS(SELECT 1 FROM ai_feedback WHERE work="+id+") OR EXISTS(SELECT 1 FROM ai_trial WHERE work="+id+") OR EXISTS(SELECT 1 FROM ai_state WHERE work="+id+") OR EXISTS(SELECT 1 FROM df_training WHERE work="+id+")) BEGIN INSERT INTO df_media VALUES("+id+",1) ON CONFLICT(work) DO UPDATE SET revision=revision+1; DELETE FROM df_profile WHERE work="+id+"; DELETE FROM df_answer WHERE feedback IN(SELECT id FROM ai_feedback WHERE work="+id+"); UPDATE ai_feedback SET learn=0 WHERE learn=1 AND work="+id+"; UPDATE ai_trial SET labels=NULL,results='{}' WHERE work="+id+"; END");
+    }
+  }
   static final Callback AI_INVALIDATION = new Callback(){
-    @Override public void onCreate(@NonNull SupportSQLiteDatabase db){ createReview(db); }
+    @Override public void onCreate(@NonNull SupportSQLiteDatabase db){ createReview(db); createInsights(db); createDevice(db); }
     @Override public void onOpen(@androidx.annotation.NonNull SupportSQLiteDatabase db) {
       db.execSQL("CREATE TRIGGER IF NOT EXISTS df_preview_update AFTER UPDATE OF downloadPath,sizeBytes,sourceKey ON resources WHEN OLD.downloadPath IS NOT NEW.downloadPath OR OLD.sizeBytes<>NEW.sizeBytes OR OLD.sourceKey IS NOT NEW.sourceKey BEGIN DELETE FROM preview_frames WHERE item=NEW.id AND atMs<>-2; END");
       for(String op:new String[]{"INSERT","DELETE","UPDATE OF downloadPath,createTime,sizeBytes,sourceKey,parentId"}){
@@ -276,7 +343,7 @@ public abstract class AppDatabase extends RoomDatabase {
 
   static final Migration[] ALL_MIGRATIONS = {
     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-    MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
+    MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17
   };
   private static volatile AppDatabase instance;
 
@@ -300,10 +367,12 @@ public abstract class AppDatabase extends RoomDatabase {
     if (instance == null) {
       synchronized (AppDatabase.class) {
         if (instance == null) {
+          var upgrade=migrations();
+          upgrade[upgrade.length-2]=insightUpgrade(context.getApplicationContext());
           instance =
               Room.databaseBuilder(
                       context.getApplicationContext(), AppDatabase.class, DATABASE_NAME)
-                  .addMigrations(ALL_MIGRATIONS).addCallback(AI_INVALIDATION)
+                  .addMigrations(upgrade).addCallback(AI_INVALIDATION)
                   .build();
         }
       }

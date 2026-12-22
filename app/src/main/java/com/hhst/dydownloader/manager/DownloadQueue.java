@@ -471,6 +471,22 @@ public final class DownloadQueue {
     return !task.jobStopped() && TASKS.lastIndexOf(task) >= 0;
   }
 
+  private static volatile long lastCommitNanos;
+
+  /** Background analysis only. Admission already signals this monitor on commit or rollback.
+   * timedWait releases it while parked. The caller rechecks Room and cancellation after waking. */
+  public static void awaitSaveGap(long gapMs) throws InterruptedException {
+    long last = lastCommitNanos;
+    if (last == 0) return;
+    long remaining = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(gapMs) - (System.nanoTime() - last);
+    if (remaining <= 0) return;
+    synchronized (DownloadQueue.class) {
+      if (!hasWaitingTasks() && !DownloadManager.transferring() && last == lastCommitNanos) {
+        java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(DownloadQueue.class, remaining);
+      }
+    }
+  }
+
   static synchronized void completeTask(DownloadTask task, Runnable commitMediaAndTask) {
     // An in-flight cancellation owns this key until its Room result is known.
     while (!admitting.isEmpty() && admitting.contains(task.getResourceKey())) awaitReservation();
@@ -478,6 +494,7 @@ public final class DownloadQueue {
     // Earlier asynchronous progress snapshots must reach Room before the completion transaction.
     flush();
     commitMediaAndTask.run();
+    lastCommitNanos = System.nanoTime();
     task.releaseTransferData();
     task.setStatus(DownloadTask.Status.COMPLETED);
     task.setProgress(100);

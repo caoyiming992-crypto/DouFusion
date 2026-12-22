@@ -1,1 +1,108 @@
-{"type":"object","additionalProperties":false,"required":["summary","hits"],"properties":{"summary":{"type":"string"},"hits":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["tag","frames","basis","evidenceKind"],"properties":{"tag":{"type":"string"},"frames":{"type":"array","items":{"type":"string"}},"basis":{"type":"string"},"evidenceKind":{"type":"string","enum":["single","sequence"]}}}}}}
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "hits"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "hits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tag",
+          "frames",
+          "basis",
+          "evidenceKind",
+          "subject",
+          "continuity",
+          "signal",
+          "verdict",
+          "proof"
+        ],
+        "properties": {
+          "tag": {
+            "type": "string"
+          },
+          "frames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "basis": {
+            "type": "string"
+          },
+          "evidenceKind": {
+            "type": "string",
+            "enum": [
+              "single",
+              "sequence"
+            ]
+          },
+          "subject": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "center",
+              "pair",
+              "group",
+              "unclear",
+              "scene"
+            ]
+          },
+          "continuity": {
+            "type": "string",
+            "enum": [
+              "same",
+              "simultaneous",
+              "unknown"
+            ]
+          },
+          "signal": {
+            "type": "string",
+            "enum": [
+              "wardrobe",
+              "wardrobeContrast",
+              "duet",
+              "dance",
+              "vocal",
+              "fabric",
+              "pattern",
+              "outfitContrast",
+              "other",
+              "unclear"
+            ]
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent",
+              "uncertain",
+              "not_observable"
+            ]
+          },
+          "proof": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "clothes_changed",
+              "style_reversal",
+              "pair_contrast",
+              "singing_context",
+              "choreography",
+              "none"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

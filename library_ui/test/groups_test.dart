@@ -10,8 +10,10 @@ void main() {
   final bus = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final prefs = <String, Object?>{};
   final calls = <MethodCall>[];
+  Map<String, Object?> config = {};
   final rules = <Map>[];
   setUp(() {
+    config = {};
     calls.clear();
     prefs.clear();
     rules.clear();
@@ -24,8 +26,20 @@ void main() {
           prefs.addAll(Map<String, Object?>.from(call.arguments));
           prefs.removeWhere((k, v) => v == null);
           return null;
+        case 'creatorGroups':
+          return {
+            'names': ['摄影'],
+            'tags': ['旅行', '穿搭'],
+            'counts': {'旅行': 2},
+            'current': {},
+          };
+        case 'saveShortcuts':
+          config = Map<String, Object?>.from(call.arguments);
+          return true;
         case 'groupCenter':
           return {
+            'shortcuts': config,
+            if (config['manual'] == true) 'tiles': config['tiles'],
             'tags': [],
             'rules': rules,
             'aliases': {'眼镜娘': '眼镜'},
@@ -84,6 +98,67 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('pinned shortcut saves, opens directly and survives cancel', (
+    t,
+  ) async {
+    config = {
+      'manual': true,
+      'tiles': [
+        {
+          'ref': 'g:combo',
+          'name': '合并项',
+          'kind': 'video',
+          'count': 8,
+          'rule': {
+            'all': ['旅行', '穿搭'],
+            'exclude': ['眼镜'],
+          },
+        },
+      ],
+    };
+    rules.add({
+      'id': 'combo',
+      'name': '合并项',
+      'all': ['旅行', '穿搭'],
+      'exclude': ['眼镜'],
+    });
+    await boot(t, (s) => Dashboard(store: s, show: (_) {}));
+    expect(find.text('8 件'), findsOneWidget);
+    await t.longPress(find.text('合并项'));
+    await t.pumpAndSettle();
+    await tap(t, '保存');
+    expect(calls.where((c) => c.method == 'saveShortcuts'), hasLength(1));
+    await tap(t, '编辑');
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(calls.where((c) => c.method == 'saveShortcuts'), hasLength(1));
+    await tap(t, '合并项');
+    expect(find.byType(WorkPage), findsOneWidget);
+    final page = t.widget<WorkPage>(find.byType(WorkPage));
+    expect(page.initialKind, 'video');
+    expect(page.initialRule['exclude'], ['眼镜']);
+    expect(page.initialRule['all'], ['旅行', '穿搭']);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('creator string tags stay isolated when switching tabs', (
+    t,
+  ) async {
+    await boot(t, (s) => GroupCenter(s));
+    await tap(t, '博主分类');
+    expect(t.takeException(), isNull);
+    expect(find.text('旅行'), findsOneWidget);
+    expect(find.text('2 位'), findsOneWidget);
+    await tap(t, '私人偏好');
+    await tap(t, '博主分类');
+    await tap(t, '作品分组');
+    await t.tap(find.text('博主分类'));
+    await t.pump();
+    await t.tap(find.text('作品分组'));
+    await t.pumpAndSettle();
+    expect(find.text('组合筛选'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
   testWidgets(
     'home group, canonical tags, conflict, save zero and reopen in management',
     (t) async {
@@ -94,6 +169,7 @@ void main() {
       expect(find.textContaining('至少选择'), findsOneWidget);
       await tap(t, '眼镜娘');
       await tap(t, '对镜拍');
+      await tap(t, '高级 · 排除与同画面');
       await tap(t, '同一画面');
       await tap(t, '＋');
       await tap(t, '对镜拍');
@@ -129,6 +205,7 @@ void main() {
         'video',
       );
       await tap(t, '组合筛选');
+      await tap(t, '高级 · 排除与同画面');
       await tap(t, '＋');
       await tap(t, '旅行');
       await t.pump(const Duration(milliseconds: 220));

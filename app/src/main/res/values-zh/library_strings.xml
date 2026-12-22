@@ -3,4 +3,5 @@
     <string name="library_preview_loading">正在读取视频…</string>
     <string name="library_preview_missing">本地视频文件缺失或无法读取</string>
     <string name="library_preview_decode_error">视频解码失败或格式不受支持</string>
+    <string name="preview_correct">标签与纠正</string>
 </resources>

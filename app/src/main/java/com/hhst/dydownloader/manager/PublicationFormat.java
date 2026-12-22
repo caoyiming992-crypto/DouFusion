@@ -5,6 +5,23 @@ import java.io.IOException;
 final class PublicationFormat {
   private PublicationFormat() {}
 
+  // Advisory only. The verified payload, never the URL, decides the published MIME.
+  static String hint(String path, boolean image) {
+    int dot = path.lastIndexOf('.');
+    if (dot < 0 || path.length() - dot > 5) return "";
+    String suffix = path.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+    if (!image) return switch (suffix) {
+      case "mp4" -> "video/mp4";
+      case "mov" -> "video/quicktime";
+      default -> "";
+    };
+    return switch (suffix) {
+      case "jpg", "jpeg" -> "image/jpeg";
+      case "png", "webp", "heic", "heif", "avif", "gif" -> "image/" + suffix;
+      default -> "";
+    };
+  }
+
   static String canonical(String mime) {
     return switch (mime) {
       case "image/jpg", "image/pjpeg" -> "image/jpeg";

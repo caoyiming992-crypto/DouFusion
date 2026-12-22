@@ -15,9 +15,14 @@ import java.util.*;
 final class AdaptiveFrames {
   record Point(long us,int[] y){}
   static int delta(int[] a,int[] b){
-    int sum=0;
-    for(int i=0;i<a.length;i++)sum+=Math.abs(a[i]-b[i]);
-    return sum/a.length;
+    // Hands are a small fraction of the full frame. Require spatially coherent change within a tile.
+    int sum=0,peak=0;
+    for(int y=0;y<32;y+=4)for(int x=0;x<32;x+=4){
+      int tile=0;
+      for(int j=0;j<4;j++)for(int i=(y+j)*32+x;i<(y+j)*32+x+4;i++)tile+=Math.abs(a[i]-b[i]);
+      sum+=tile;peak=Math.max(peak,tile);
+    }
+    return Math.max(sum/a.length,peak/80);
   }
   static boolean useful(int[] y){
     int lo=255,hi=0,sharp=0;
@@ -35,20 +40,24 @@ final class AdaptiveFrames {
       if(samples.isEmpty()||delta(samples.get(samples.size()-1).y,p.y)>=4)samples.add(p);
     }
     if(samples.isEmpty())return new long[0];
+    if(cap<=0)return new long[0];
+    if(samples.size()<=cap)return samples.stream().mapToLong(Point::us).toArray();
+    if(cap==1)return new long[]{samples.get(samples.size()/2).us};
+    long start=samples.get(0).us,span=samples.get(samples.size()-1).us-start+1;
     var keep=new TreeSet<Long>();
-    keep.add(samples.get(0).us);
-    if(cap>1)keep.add(samples.get(samples.size()-1).us);
-    var cuts=new TreeMap<Integer,List<Integer>>(Comparator.reverseOrder());
-    for(int i=1;i<samples.size();i++){
-      int d=delta(samples.get(i-1).y,samples.get(i).y);
-      if(d>26)cuts.computeIfAbsent(d,k->new ArrayList<>()).add(i);
+    for(int bin=0;bin<cap;bin++){
+      int best=-1,rank=-1;
+      for(int i=0;i<samples.size();i++){
+        var p=samples.get(i);
+        if(Math.max(0,(p.us-start)*cap-1)/span!=bin)continue;
+        int change=i==0?0:delta(p.y,samples.get(i-1).y);
+        if(i+1<samples.size())change=Math.max(change,delta(p.y,samples.get(i+1).y));
+        if(i==0||i==samples.size()-1)change=256;
+        if(change>rank){rank=change;best=i;}
+      }
+      if(best>=0)keep.add(samples.get(best).us);
     }
-    for(var edges:cuts.values())for(int i:edges){
-      if(keep.size()>=Math.max(3,cap*2/3)||keep.size()>=cap)break;
-      keep.add(samples.get(i).us);
-      if(keep.size()<cap)keep.add(samples.get(i-1).us);
-    }
-    while(keep.size()<Math.min(cap,samples.size())){
+    while(keep.size()<cap){
       long far=-1,choice=-1;
       for(var p:samples){
         if(keep.contains(p.us))continue;

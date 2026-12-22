@@ -428,6 +428,9 @@ void main() {
       final target = find.byType(WorkTile).hitTestable().first;
       await t.longPress(target);
       await t.pumpAndSettle();
+      for(final label in ['打标签','教 AI','分析','更多']) { expect(find.text(label).hitTestable(),findsOneWidget); }
+      await t.tap(find.text('更多'));
+      await t.pumpAndSettle();
       expect(find.text('加入收藏夹').hitTestable(), findsOneWidget);
       expect(find.text('分享').hitTestable(), findsOneWidget);
       expect(find.text('删除').hitTestable(), findsOneWidget);

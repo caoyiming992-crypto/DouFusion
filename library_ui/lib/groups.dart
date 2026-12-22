@@ -14,6 +14,8 @@ const _states = {
   'failed': '分析失败',
   'empty': '没有标签',
   'done': '分析完成',
+  'partial': '覆盖不全',
+  'ideas': '待确认建议',
 };
 const _categories = ['风格氛围', '穿搭造型', '拍摄方式', '内容主题'];
 const _icons = [
@@ -54,14 +56,25 @@ String _summary(RowData r) {
   return parts.join(' · ');
 }
 
-Future<void> _results(BuildContext c, Store s, RowData rule) async {
+Future<void> _results(
+  BuildContext c,
+  Store s,
+  RowData rule, {
+  RowData options = const {},
+}) async {
   if (rule.containsKey('id')) unawaited(_writeRule(c, s, 'use', rule));
   await pushLibraryPage<void>(
     c,
     WorkPage(
       store: s,
       initialRule: rule,
-      title: label(rule, 'name', '分组作品'),
+      shortcut: options,
+      initialKind: label(options, "kind"),
+      title: label(
+        rule,
+        'name',
+        _summary(rule).isEmpty ? '全部作品' : _summary(rule),
+      ),
       nested: true,
     ),
   );
@@ -154,7 +167,14 @@ class _HomeGroupsState extends State<_HomeGroups> {
 
   void refresh() {
     if (!widget.store.changes.value.any(
-      const {'groups', 'groupUse', 'resources', 'ai_hit'}.contains,
+      const {
+        'groups',
+        'groupUse',
+        'resources',
+        'ai_hit',
+        'ai_state',
+        'library_memberships',
+      }.contains,
     ))
       return;
     if (!TickerMode.valuesOf(context).enabled) {
@@ -176,59 +196,123 @@ class _HomeGroupsState extends State<_HomeGroups> {
   Widget build(BuildContext c) => FutureBuilder(
     future: future,
     builder: (c, snap) {
-      final data = _frequent(snap.data ?? {});
+      final payload = snap.data ?? {}, prefs = _map(payload['shortcuts']);
+      final fixed = prefs['manual'] == true;
+      final grid = prefs['grid'] == true;
+      final list = [
+        if (prefs['all'] != false)
+          <String, Object?>{'ref': 'center', 'name': '全部标签'},
+        if (fixed)
+          ...Store.rowList(payload['tiles'])
+        else
+          for (final r in _frequent(payload))
+            <String, Object?>{'rule': r, 'name': r['name']},
+      ].take(prefs.containsKey('limit') ? number(prefs,'limit').clamp(0,64) : 64).toList();
+      if (snap.hasError)
+        return _jump(
+          '分组读取失败，重试',
+          () => setState(() => future = _groups({}, home: true)),
+        );
+      if (list.isEmpty)
+        return _jump('添加快捷分组', () => _editHome(c, widget.store));
       return LayoutBuilder(
-        builder: (c, b) => SizedBox(
-          height: 78,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: 1 + data.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 5),
-            itemBuilder: (c, i) {
-              final color = i == 0
-                  ? _ink(c).primary
-                  : _tints[[0, 2, 3, 1][(i - 1) % 4]];
-              final name = i == 0 ? '全部标签' : label(data[i - 1], 'name');
-              final icon = i == 0
-                  ? AppGlyphs.layers
-                  : name.contains('旅行')
-                  ? AppGlyphs.motion
-                  : name.contains('穿搭')
-                  ? AppGlyphs.profiles
-                  : name.contains('拍')
-                  ? AppGlyphs.camera
-                  : _icons[(i - 1) % 4];
-              return SizedBox(
-                width: (b.maxWidth - 15) / 4,
+        builder: (c, b) {
+          final h =
+              78.0 + max(0.0, MediaQuery.textScalerOf(c).scale(13) - 13) * 3;
+          Widget item(int i) {
+            final row = list[i],
+                name = label(row, 'alias', label(row, 'name')),
+                ref = row['ref'];
+            final k = row['icon'] == null
+                ? max(0, i - 1) % 4
+                : number(row, 'icon');
+            final broken = row['broken'] == true;
+            void edit() => _editHome(c, widget.store);
+            void open() {
+              if (broken) {
+                edit();
+                return;
+              }
+              if (ref == 'center') {
+                _center(c, widget.store);
+                return;
+              }
+              if (ref == 'taste') {
+                pushLibraryPage<void>(
+                  c,
+                  GroupCenter(widget.store, personal: true),
+                );
+                return;
+              }
+              _results(c, widget.store, {
+                ..._map(row['rule']),
+                'name': name,
+              }, options: row);
+            }
+
+            final color = ref == 'center'
+                ? _ink(c).primary
+                : _tints[[0, 2, 3, 1][k]];
+            return SizedBox(
+              height: h,
+              width: (b.maxWidth - 15) / 4,
+              child: GestureDetector(
+                onLongPress: edit,
                 child: _panel(
                   c,
-                  _touch(
-                    Center(
+                  prism.PressSurface(
+                    onPressed: open,
+                    shape: prism.AppShape.lg,
+                    fill: _clear,
+                    child: Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          GlyphIcon(icon, color: color, size: 29),
-                          const SizedBox(height: 4),
+                          GlyphIcon(
+                            ref == 'center' ? AppGlyphs.layers : _icons[k],
+                            size: 25,
+                            color: color,
+                          ),
                           _one(
                             name,
-                            style: prism.AppTextStyle.footnote.of(
-                              c,
-                              emphasized: true,
-                            ),
+                            style: prism.AppTextStyle.footnote
+                                .of(c)
+                                .copyWith(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
                           ),
+                          if (broken || row.containsKey('count'))
+                            _one(
+                              broken ? '修复来源' : '${row["count"]} 件',
+                              style: prism.AppTextStyle.caption2.of(c),
+                            ),
                         ],
                       ),
                     ),
-                    () => i == 0
-                        ? _center(c, widget.store)
-                        : _results(c, widget.store, data[i - 1]),
                   ),
                   tint: color,
                 ),
-              );
-            },
-          ),
-        ),
+              ),
+            );
+          }
+
+          if (grid)
+            return Wrap(
+              spacing: 5,
+              runSpacing: 5,
+              children: [for (int i = 0; i < list.length; i++) item(i)],
+            );
+          return SizedBox(
+            height: h,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: list.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 5),
+              itemBuilder: (_, i) => item(i),
+            ),
+          );
+        },
       );
     },
   );
@@ -242,10 +326,11 @@ class GroupCenter extends StatefulWidget {
     this.initial = const {},
     this.pick = false,
     this.manage = false,
+    this.personal = false,
   });
   final Store store;
   final RowData scope, initial;
-  final bool pick, manage;
+  final bool pick, manage, personal;
   @override
   State<GroupCenter> createState() => _GroupCenterState();
 }
@@ -253,7 +338,8 @@ class GroupCenter extends StatefulWidget {
 class _GroupCenterState extends State<GroupCenter> {
   Store get store => widget.store;
   late bool managing = widget.manage;
-  bool people = false, taste = false;
+  bool people = false;
+  late bool taste = widget.personal;
   String search = '';
   late RowData scope = widget.scope;
   late RowData initial = widget.initial;
@@ -424,16 +510,18 @@ class _GroupCenterState extends State<GroupCenter> {
   );
   @override
   Widget build(BuildContext c) => FutureBuilder(
-    future: future,
+    key: ValueKey((people, taste)),
+    future: taste ? null : future,
     builder: (c, s) {
       final data = s.data ?? {};
+      final works = people || taste ? <String, Object?>{} : data;
       final rules = Store.rowList(data['rules']);
       final aliases = _map(data['aliases']);
       final filtered = rules
           .where((r) => matches(label(r, 'name')) || matches(_summary(r)))
           .toList();
       final pins = filtered.where((r) => r['pinned'] == true).toList();
-      final tags = Store.rowList(data['tags'])
+      final tags = Store.rowList(works['tags'])
           .where(
             (r) =>
                 matches(label(r, 'tag')) ||
@@ -443,9 +531,10 @@ class _GroupCenterState extends State<GroupCenter> {
                 ),
           )
           .toList();
+
       final counts = _map(data['counts']);
       final conditions = _summary(scope);
-      final cats = _cats(data);
+      final cats = _cats(works);
       final tabs = Padding(
         padding: const EdgeInsets.fromLTRB(12, 3, 12, 4),
         child: MediaQuery.withClampedTextScaling(
@@ -510,7 +599,9 @@ class _GroupCenterState extends State<GroupCenter> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                if (s.hasError)
+                if (s.connectionState == ConnectionState.waiting && !s.hasData)
+                  const Text('正在读取本机分组…')
+                else if (s.hasError)
                   prism.TextButton(
                     onPressed: refresh,
                     child: const Text('读取失败，重试'),
@@ -521,11 +612,9 @@ class _GroupCenterState extends State<GroupCenter> {
                     const Center(child: Text('管理博主分类与多标签')),
                     openPeople,
                   ),
-                  _section('主分组与标签 · 仅关联博主'),
-                  for (final name in {
-                    ..._strings(data['names']),
-                    ...counts.keys,
-                  }.where(matches))
+                  _heading(c,'已分类博主'),
+                  if(counts.values.whereType<num>().every((n)=>n<=0))LibraryRow(title:const Text('还没有分组成员'),subtitle:const Text('选择博主并设置分类或多个标签'),onTap:openPeople),
+                  for(final name in counts.keys.where((name)=>number(counts,name)>0&&matches(name)))
                     LibraryRow(
                       title: Text(name),
                       trailing: Text('${number(counts, name)} 位'),
@@ -569,6 +658,8 @@ class _GroupCenterState extends State<GroupCenter> {
                     ),
                     () => editor(data),
                   ),
+                  _Live231(store,tags,scope,open,(r)=>editor(data,rule:r),key:ValueKey(search)),
+                  if (managing) _jump('队列与历史作品',()=>pushLibraryPage<void>(c,AiPage(store,panel:'历史作品分析'))),
                   _heading(
                     c,
                     managing ? '我的分组' : '置顶分组',
@@ -643,7 +734,7 @@ class _GroupCenterState extends State<GroupCenter> {
                         onTap: () => editor(data, create: true),
                       ),
                     ),
-                  if (search.isEmpty) ...[
+                  if (search.isEmpty && managing) ...[
                     _heading(c, '标签分类'),
                     _panel(
                       c,
@@ -728,31 +819,18 @@ class _GroupCenterState extends State<GroupCenter> {
                     _heading(c, '我的分组'),
                     for (final r in filtered) ruleTile(r, data),
                   ],
-                  _heading(c, '全部标签'),
+                  if(search.isNotEmpty)_heading(c,'标签结果'),
                   if (tags.isEmpty && search.isEmpty)
                     Text(
                       conditions.isNotEmpty
                           ? '当前筛选条件下没有标签'
                           : '尚无标签，可在作品中手动添加或前往分析',
                     ),
-                  for (final t in tags)
-                    LibraryRow(
-                      leading: SizedBox.square(
-                        dimension: 42,
-                        child: LibraryClip(child: Art(number(t, 'cover'))),
-                      ),
-                      title: Text(
-                        label(
-                          _map(data['display']),
-                          label(t, 'tag'),
-                          label(t, 'tag'),
-                        ),
-                      ),
-                      trailing: Text('${t["count"]} 件'),
-                      onTap: () => open({
-                        'all': [t['tag']],
-                      }),
-                    ),
+                  if(search.isNotEmpty)for (final t in tags) LibraryRow(
+                    leading:SizedBox.square(dimension:42,child:LibraryClip(child:Art(number(t,'cover')))),
+                    title:Text(label(_map(data['display']),label(t,'tag'),label(t,'tag'))),
+                    trailing:Text('${t["count"]} 件'),
+                    onTap:()=>open({'all':[t['tag']]})),
                   Wrap(
                     children: [
                       prism.TextButton(
@@ -882,7 +960,8 @@ class _GroupFilterState extends State<GroupFilter> {
   late final exclude = _strings(r['no']).map(norm).toSet();
   late bool any = _strings(r['any']).isNotEmpty;
   late int category = widget.category;
-  bool negative = false, busy = false;
+  bool negative = false, busy = false, moreWords = false;
+  late bool advanced = exclude.isNotEmpty || r['same'] == true;
   final search = TextEditingController();
   String error = '';
   Timer? debounce;
@@ -1294,32 +1373,42 @@ class _GroupFilterState extends State<GroupFilter> {
                       (v) => any = v,
                     ),
                     tokens(false),
-                    const SizedBox(height: 1),
-                    const prism.Divider(height: 1),
-                    const SizedBox(height: 5),
-                    Text(
-                      '排除标签',
-                      style: prism.AppTextStyle.body.of(c, emphasized: true),
+                    _jump(
+                      advanced ? '收起高级条件' : '高级 · 排除与同画面',
+                      () => setState(() {
+                        advanced = !advanced;
+                        if (!advanced) negative = false;
+                      }),
                     ),
-                    tokens(true),
+                    if (advanced || exclude.isNotEmpty) ...[
+                      const SizedBox(height: 1),
+                      const prism.Divider(height: 1),
+                      const SizedBox(height: 5),
+                      Text(
+                        '排除标签',
+                        style: prism.AppTextStyle.body.of(c, emphasized: true),
+                      ),
+                      tokens(true),
+                    ],
                   ],
                 ),
                 padding: const EdgeInsets.fromLTRB(15, 7, 12, 3),
               ),
               const SizedBox(height: 6),
-              _panel(
-                c,
-                choice(
-                  '匹配范围',
-                  {false: '同一作品', true: '同一画面'},
-                  r['same'] == true,
-                  (v) => r['same'] = v,
+              if (advanced || r['same'] == true)
+                _panel(
+                  c,
+                  choice(
+                    '匹配范围',
+                    {false: '同一作品', true: '同一画面'},
+                    r['same'] == true,
+                    (v) => r['same'] = v,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 15,
+                    vertical: 6,
+                  ),
                 ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 15,
-                  vertical: 6,
-                ),
-              ),
               const SizedBox(height: 6),
               _search(
                 c,
@@ -1377,7 +1466,9 @@ class _GroupFilterState extends State<GroupFilter> {
                 spacing: 6,
                 runSpacing: 1,
                 children: [
-                  for (final e in unique.entries)
+                  for (final e in unique.entries.take(
+                    q.isEmpty && !moreWords ? 8 : unique.length,
+                  ))
                     SizedBox(
                       width: (width - 44) / 4,
                       child: _touch(
@@ -1436,6 +1527,11 @@ class _GroupFilterState extends State<GroupFilter> {
                     ),
                 ],
               ),
+              if (q.isEmpty && unique.length > 8)
+                _jump(
+                  moreWords ? '收起词库' : '展开本类 ${unique.length} 词',
+                  () => setState(() => moreWords = !moreWords),
+                ),
               if (q.isNotEmpty && unique.isEmpty) const Text('没有匹配的标签'),
               _heading(c, '匹配预览', action: _jump('更多条件', conditions)),
               if (other.isNotEmpty || _summary(widget.scope).isNotEmpty)
@@ -1455,7 +1551,29 @@ class _GroupFilterState extends State<GroupFilter> {
                   ],
                 )
               else if (preview != null)
-                const Text('当前条件没有匹配作品，仍可保存规则。'),
+                _panel(
+                  c,
+                  Column(
+                    children: [
+                      Text(
+                        '当前无匹配 · ${Store.rowList(widget.data["states"]).where((s) => s["state"] == "pending").fold(0, (n, s) => n + number(s, "count"))} 件尚未分析。符合作品级条件的词可能来自不同画面，手动或时序词不能证明同帧。',
+                      ),
+                      Wrap(
+                        children: [
+                          _jump('清空条件', reset),
+                          _jump(
+                            '继续分析',
+                            () => pushLibraryPage<void>(
+                              c,
+                              AiPage(store, panel: '历史作品分析'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  padding: const EdgeInsets.all(12),
+                ),
               const SizedBox(height: 5),
               Text(
                 '排除作用于整件作品。同一画面要求有共同的子图或帧证据。',

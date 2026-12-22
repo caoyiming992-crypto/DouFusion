@@ -103,6 +103,7 @@ public class PreviewActivity extends AppCompatActivity {
             .putExtra(EXTRA_TYPE, type)
             .putExtra(EXTRA_SOURCE, source);
     intent.putExtra("tasteWork",work);
+    intent.putExtra("training",seekMs==-23);
     if(seekMs>=-1)intent.putExtra("matchMs",seekMs);
     if ("image".equals(type) && siblings != null && !siblings.isEmpty()) {
       ArrayList<String> imageSources = new ArrayList<>();
@@ -129,7 +130,9 @@ public class PreviewActivity extends AppCompatActivity {
         intent.putExtra(EXTRA_INITIAL_INDEX, initialIndex);
       }
     }
-    context.startActivity(intent);
+    if(work>0&&context instanceof com.hhst.dydownloader.library.MediaLibraryActivity library)
+      library.startActivityForResult(intent,3219);
+    else context.startActivity(intent);
     return true;
   }
 
@@ -259,6 +262,12 @@ public class PreviewActivity extends AppCompatActivity {
 
     setupInsets(root, closeButton, topPills, controls);
     closeButton.setOnClickListener(v -> finish());
+    long editing=getIntent().getLongExtra("tasteWork",0);
+    if(editing>0){
+      TextView edit=findViewById(R.id.previewEdit);
+      edit.setVisibility(View.VISIBLE);
+      edit.setOnClickListener(v->{setResult(RESULT_OK,new Intent().putExtra("editWork",editing));finish();});
+    }
 
     if (previewIsVideo) {
       TextView status = findViewById(R.id.previewStatus);
@@ -287,7 +296,7 @@ public class PreviewActivity extends AppCompatActivity {
             mp -> {
               videoPrepared = true;
               previewPlayer = mp;
-              mp.setLooping(repeatVideo);
+              mp.setLooping(repeatVideo&&!getIntent().getBooleanExtra("training",false));
               if (previewSpeed != 1f) applyPreviewSpeed();
 
               mp.setOnBufferingUpdateListener(
@@ -315,6 +324,7 @@ public class PreviewActivity extends AppCompatActivity {
             });
         videoView.setVideoURI(resolveUri(source));
         videoView.setOnCompletionListener(mp -> {
+          if(getIntent().getBooleanExtra("training",false)){setResult(RESULT_OK,new Intent().putExtra("trainingNext",true));finish();return;}
           lastPlaybackPosition = 0;
           resumePlaybackOnResume = false;
           updatePlaybackUi(videoView, playPauseButton, controls, closeButton);

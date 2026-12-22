@@ -108,7 +108,7 @@ final class Vision {
   static double charge(JsonNode u,double miss,double hit,double out){
     long n=input(u),c=cached(u),o=output(u);
     require(c>=0&&n>=c&&o>=0);
-    return ((n-c)*miss+c*hit+o*out)/1e6;
+    return Quote23.amount(n,c,o,new double[]{miss,hit,out});
   }
   static ObjectNode chat(ObjectNode source,boolean thinking){
     require(FLASH.equals(source.path("model").asText()));
@@ -134,7 +134,7 @@ final class Vision {
     if(code!=200)return "服务异常 HTTP "+code;
     if(result.has("choices")){
       var choice=result.at("/choices/0");
-      if(choice.at("/message/refusal").isTextual())return "模型拒绝";
+      if(!choice.at("/message/refusal").asText("").isBlank())return "模型拒绝";
       return switch(choice.path("finish_reason").asText()){
         case "stop" -> "";
         case "content_filter" -> "模型拒绝";
@@ -150,13 +150,28 @@ final class Vision {
       default -> "响应异常";
     };
   }
-  static JsonNode answer(JsonNode result)throws IOException{
-    if(result.has("choices"))return json.readTree(result.at("/choices/0/message/content").asText());
+  static String content(JsonNode result){
     StringBuilder text=new StringBuilder();
-    for(var o:result.path("output"))for(var c:o.path("content"))
+    if(result.has("choices")){
+      var content=result.at("/choices/0/message/content");
+      if(content.isObject())return content.toString();
+      if(content.isTextual())text.append(content.textValue());
+      else for(var part:content)if("text".equals(part.path("type").asText()))text.append(part.path("text").asText());
+    }else for(var o:result.path("output"))for(var c:o.path("content"))
       if("output_text".equals(c.path("type").asText()))text.append(c.path("text").asText());
-    require(text.length()>0);
-    return json.readTree(text.toString());
+    return text.toString();
+  }
+  static JsonNode answer(JsonNode result)throws IOException{
+    String payload=content(result).strip();
+    if(payload.startsWith("\uFEFF"))payload=payload.substring(1).stripLeading();
+    // Accept a single fenced JSON document only. Do not splice fragments or guess missing fields.
+    if(payload.startsWith("```")&&payload.endsWith("```")&&payload.indexOf('\n')>0){
+      int line=payload.indexOf('\n');
+      if(Set.of("```","```json").contains(payload.substring(0,line).strip().toLowerCase(Locale.ROOT)))
+        payload=payload.substring(line+1,payload.length()-3).strip();
+    }
+    require(!payload.isEmpty());
+    return json.readTree(payload);
   }
   static Request http(boolean deep,String key,JsonNode body){
     String endpoint=deep?"https://api.deepseek.com/"+(body==null?"models":"chat/completions"):BASE+(body==null?"models":"responses");

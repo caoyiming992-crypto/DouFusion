@@ -257,6 +257,15 @@ class _PersonalState extends State<_Personal> {
         '${_strings(x['off']).contains(v) ? '显示' : '隐藏'} $v',
         () => load('off', v),
       ),
+    if (x['imported'] == true) tile('撤销历史导入', () => load('undoImport')),
+    const Text('累计按不同作品计。同一作品重下、图集或实况双轨只计 1 件。件数与天数同时满足才入组。隐藏不改标签。'),
+    LibraryRow(
+      title: const Text('建议门槛 · 累计 3 / 5 / 10 件'),
+      subtitle: Text(
+        '近 7 天 3 件，长期 30 天且 5 件。按现有记录预计命中\n${_map(x["suggested"]).entries.map((e) => "${e.key} ${e.value} 位").join(" · ")}',
+      ),
+      trailing: _jump('应用', () => load('suggested')),
+    ),
     tile('恢复默认权重与门槛', () => load('reset')),
     for (final key in ['w', 't']) ...[
       _heading(context, key == 'w' ? '评分权重' : '分组门槛'),
@@ -304,7 +313,20 @@ class _PersonalState extends State<_Personal> {
     final profile = Store.rowList(x['profile']);
     final updated = DateTime.fromMillisecondsSinceEpoch(number(x, 'updated'))
         .toString();
+    final activeGroups = _strings(x['groups'])
+        .where(
+          (k) =>
+              !_strings(x['off']).contains(k) &&
+              rank.any((r) => _strings(r['groups']).contains(k)),
+        )
+        .toList();
     final entries = <Widget>[
+      if (!widget.options)
+        LibraryRow(
+          title: const Text('审美训练与记录'),
+          subtitle: const Text('从资源多选积累正反例，查看验证数量、个人规则和重算记录'),
+          onTap: () => pushLibraryPage<void>(c, _Learning(store)),
+        ),
       if (error.isNotEmpty) tile('$error · 重试', () => load()),
       if (data == null)
         const Text('读取本地索引…')
@@ -343,64 +365,64 @@ class _PersonalState extends State<_Personal> {
           ),
         ),
         _heading(c, '动态分组', action: _jump('门槛与隐藏', options)),
-        const Text('按累计记录和固定时窗分组，综合分不受顶部日期影响。'),
-        SizedBox(
-          height: 104,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            children: [
-              for (final name in _strings(
-                x['groups'],
-              ).where((k) => !_strings(x['off']).contains(k)))
-                Builder(
-                  builder: (c) {
-                    final rows = rank.where(
-                      (r) => _strings(r['groups']).contains(name),
-                    );
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: SizedBox(
-                        width: 145,
-                        child: _panel(
-                          c,
-                          prism.PressSurface(
-                            fill: _clear,
-                            shape: prism.AppShape.lg,
-                            onPressed: () => setState(() {
-                              filter = filter == name ? '' : name;
-                              limit = 10;
-                            }),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                if (rows.isNotEmpty)
-                                  _overlap(
-                                    rows
-                                        .map(
-                                          (r) =>
-                                              (r['covers'] as List).first
-                                                  as int,
-                                        )
-                                        .take(3)
-                                        .toList(),
+        if (activeGroups.isEmpty)
+          const Text('尚无匹配的博主。保存不同日期的作品后可查看变化。')
+        else
+          SizedBox(
+            height: 104,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final name in activeGroups)
+                  Builder(
+                    builder: (c) {
+                      final rows = rank.where(
+                        (r) => _strings(r['groups']).contains(name),
+                      );
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: SizedBox(
+                          width: 145,
+                          child: _panel(
+                            c,
+                            prism.PressSurface(
+                              fill: _clear,
+                              shape: prism.AppShape.lg,
+                              onPressed: () => setState(() {
+                                filter = filter == name ? '' : name;
+                                limit = 10;
+                              }),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (rows.isNotEmpty)
+                                    _overlap(
+                                      rows
+                                          .map(
+                                            (r) =>
+                                                (r['covers'] as List).first
+                                                    as int,
+                                          )
+                                          .take(3)
+                                          .toList(),
+                                    ),
+                                  FittedBox(
+                                    child: Text(
+                                      '${filter == name ? '✓ ' : ''}$name · ${rows.length}',
+                                    ),
                                   ),
-                                FittedBox(
-                                  child: Text(
-                                    '${filter == name ? '✓ ' : ''}$name · ${rows.length}',
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
+                            tint: filter == name ? _ink(c).primary : null,
                           ),
-                          tint: filter == name ? _ink(c).primary : null,
                         ),
-                      ),
-                    );
-                  },
-                ),
-            ],
+                      );
+                    },
+                  ),
+              ],
+            ),
           ),
-        ),
         _heading(
           c,
           filter.isEmpty ? '博主榜' : filter,
@@ -430,9 +452,7 @@ class _PersonalState extends State<_Personal> {
               ),
               title: _one('${r['picked'] == true ? '★ ' : ''}${r['name']}'),
               subtitle: Text('区间 ${r['period']} 件 · ${r['active']} 天'),
-              trailing: Text(
-                '${(r['score'] as num?)?.toStringAsFixed(1) ?? '记录不足'}',
-              ),
+              trailing:const GlyphIcon(Glyphs.chevronForward),
               onTap: () => inspect(r),
             ),
           ),

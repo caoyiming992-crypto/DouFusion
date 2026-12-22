@@ -883,6 +883,7 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
         '本地资源',
         back: true,
         actions: [
+          _jump('标签与纠正',()=>_inspect(context,store,[id])),
           MenuButton(
             store: store,
             items: [
@@ -908,7 +909,7 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                 label: '打开原作品',
                 onPressed: () => action(context, 'original', {'id': id}),
               ),
-              prism.PopupMenuItem(label:'画面与标签',onPressed:()=>_inspect(context,store,[id])),
+
               prism.PopupMenuItem(label: '校验并补存原件', onPressed: () => retain()),
               prism.PopupMenuItem(
                 label: '重新下载',
@@ -950,6 +951,7 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
           ),
         ],
       ),
+
       Expanded(
         child: FutureBuilder<RowData?>(
           future: details,
@@ -991,6 +993,7 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                     ),
                   ),
                 ),
+                SliverToBoxAdapter(child:Padding(padding:const EdgeInsets.fromLTRB(14,0,14,10),child:_WorkTags231(store,id))),
                 if (total > 0)
                   SliverToBoxAdapter(
                     child: Padding(

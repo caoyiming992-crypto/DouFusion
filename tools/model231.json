@@ -1,0 +1,22 @@
+{
+  "text_model_quantized.onnx": {
+    "url": "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/text_model_quantized.onnx",
+    "sha": "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400",
+    "size": 283438275
+  },
+  "vision_model_quantized.onnx": {
+    "url": "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/vision_model_quantized.onnx",
+    "sha": "5f2b401c1a4fc095702a5d45348e17ad46c4f87064085365b43c6e8eaa5c0070",
+    "size": 94553333
+  },
+  "tokenizer.json": {
+    "url": "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/tokenizer.json",
+    "sha": "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
+    "size": 34363039
+  },
+  "onnxruntime-android-1.23.2.aar": {
+    "url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.23.2/onnxruntime-android-1.23.2.aar",
+    "sha": "82048d1f462218adae4ba76477089ab0ba76093d84f733540066db1a8ba6b827",
+    "size": 30241654
+  }
+}

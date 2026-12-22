@@ -94,9 +94,11 @@ class _Top extends StatelessWidget implements PreferredSizeWidget {
                   style: prism.AppTextStyle.title1
                       .of(c, emphasized: true)
                       .copyWith(
-                        fontSize: title.startsWith('AI') ? 23 : 29,
+                        fontSize: title == 'DouFusion' ? 24 : 22,
                         letterSpacing: -.6,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: title == 'DouFusion'
+                            ? FontWeight.w700
+                            : FontWeight.w600,
                       ),
                 ),
               ),
@@ -125,7 +127,7 @@ Widget _heading(BuildContext c, String text, {Widget? action, Glyph? icon}) =>
                 text,
                 style: prism.AppTextStyle.title3
                     .of(c, emphasized: true)
-                    .copyWith(fontWeight: FontWeight.w800),
+                    .copyWith(fontWeight: FontWeight.w600, fontSize: 17),
               ),
             ),
             ?action,

@@ -34,6 +34,13 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
           flutter build aar --no-debug --no-profile --target-platform android-arm64,android-x64 --no-pub
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare verified on-device model assets
+        run: |
+          python -m pip install numpy onnxruntime==1.23.2 tokenizers==0.22.2
+          python tools/model231.py
       - name: Android tests, lint and ARM64 build
         run: ./gradlew --no-daemon --max-workers=2 -Parm64Only=true :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
       - uses: actions/upload-artifact@v4

@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
 
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show mapEquals, listEquals;
+import 'dart:math' show max;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/glyphs.dart';
 import 'package:prism_ui/prism_list.dart';
@@ -18,6 +19,10 @@ import 'library_components.dart';
 
 part 'library_pages.dart';
 part 'ai.dart';
+part 'insights.dart';
+part 'training.dart';
+part 'studio.dart';
+part 'shortcuts.dart';
 part 'previews.dart';
 part 'visual.dart';
 part 'groups.dart';
@@ -90,6 +95,8 @@ class Store extends ChangeNotifier {
   final collections = ValueNotifier<List<RowData>>([]);
   late final Future<List<RowData>> initialRecent;
   bool closed = false;
+  void Function(int)? inspect;
+  VoidCallback? trainingNext;
 
   late final AppLifecycleListener _lifecycle;
 
@@ -120,6 +127,8 @@ class Store extends ChangeNotifier {
       },
     );
     channel.setMethodCallHandler((event) async {
+      if(!closed&&event.method=='trainingNext'){trainingNext?.call();return null;}
+      if(!closed&&event.method=='inspect23'){inspect?.call(event.arguments as int);return null;}
       if (event.method != 'changed' || closed) return null;
       final tables = (event.arguments as List).cast<String>().toSet();
       final resourcesChanged = tables.contains('resources');
@@ -296,6 +305,13 @@ class _LibraryAppState extends State<LibraryApp> {
   late final Store store = Store();
   final nav = GlobalKey<NavigatorState>();
   final key = GlobalKey<_ShellState>();
+  @override void initState(){
+    super.initState();
+    store.inspect=(id){
+      final c=nav.currentState?.overlay?.context;
+      if(c!=null&&c.mounted)unawaited(_edit231(c,store,[id]));
+    };
+  }
   static final lightTheme = prism.ThemeData(
     colorScheme: prism.ColorScheme.fromSeed(
       seedColor: const Color(0xff007aff),
@@ -333,7 +349,7 @@ class _LibraryAppState extends State<LibraryApp> {
       builder: (context, child) => prism.ViewScope(
         size: MediaQuery.sizeOf(context),
         isMobile: true,
-        child: PrismHaptics(
+        child: _sized(context,store.appearance,PrismHaptics(
           enabled: store.yes('haptic'),
           child: store.motion == 'off'
               ? MediaQuery(
@@ -342,7 +358,7 @@ class _LibraryAppState extends State<LibraryApp> {
                   child: child!,
                 )
               : child!,
-        ),
+        )),
       ),
       home: Shell(key: key, store: store),
     ),
@@ -831,10 +847,7 @@ class Dashboard extends StatelessWidget {
                                         : i == 0
                                         ? fileSize(number(data, k))
                                         : '${number(data, k)}',
-                                    style: prism.AppTextStyle.title3.of(
-                                      c,
-                                      emphasized: true,
-                                    ),
+                                    style: prism.AppTextStyle.title3.of(c).copyWith(fontSize:21,fontWeight:FontWeight.w600),
                                   ),
                                 ),
                                 Text(
@@ -860,9 +873,10 @@ class Dashboard extends StatelessWidget {
               context,
               '智能分组',
               icon: AppGlyphs.layers,
-              action: _jump('全部', () => _center(context, store)),
+              action: Row(mainAxisSize:MainAxisSize.min,children:[_jump('编辑',()=>_editHome(context,store)),_jump('全部', () => _center(context, store))]),
             ),
             _HomeGroups(store),
+            _TaskSummary231(store),
             _heading(context, '最近下载', action: _jump('全部资源', () => show(1))),
             Recent(store: store),
             _heading(context, '最近下载的博主', action: _jump('全部', () => show(2))),
@@ -1059,7 +1073,7 @@ class _PeopleStripState extends State<_PeopleStrip> {
               child: _touch(
                 Column(
                   children: [
-                    LibraryAvatar(url: _avatar(row), size: w - 6),
+                    LibraryAvatar(url: _avatar(row), size: (w - 12).clamp(40,62).toDouble()),
                     const SizedBox(height: 4),
                     _one(
                       label(row, 'name', '昵称缺失'),
@@ -1162,6 +1176,7 @@ class WorkTile extends StatelessWidget {
     final count = number(row, 'count');
     final source = row['comment'] == true ? '评论 · ' : '';
     final hit = _map(row['match']);
+    final analysis = label(row,'analysis','未分析');
     final badge = hit.isNotEmpty
         ? '${hit["tag"]} · ${_point(hit)}'
         : '$source$kind${count > 1 ? ' $count' : ''}';
@@ -1245,7 +1260,7 @@ class WorkTile extends StatelessWidget {
             spacing: 8,
             runSpacing: 2,
             children: [
-              for (final item in [badge, size, dateText])
+              for (final item in [badge, size, dateText,analysis])
                 if (item.isNotEmpty) Text(item, style: sub),
             ],
           ),
@@ -1296,15 +1311,14 @@ class WorkTile extends StatelessWidget {
                                     horizontal: 8,
                                     vertical: 3,
                                   ),
-                                  child: Text(
-                                    badge,
+                                  child: Row(mainAxisSize:MainAxisSize.min,children:[Flexible(child: Text(badge,
                                     style: prism.AppTextStyle.caption2.of(
                                       context,
                                       emphasized: true,
                                     ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                  ),
+                                  )), Flexible(child:_one(" · $analysis",style:prism.AppTextStyle.caption2.of(context)))]),
                                 ),
                               ),
                             ),
@@ -1642,7 +1656,7 @@ class WorkPage extends StatefulWidget {
     this.initialKind = '',
     this.select = false,
     this.searchMode = false,
-    this.initialRule = const {},
+    this.initialRule = const {},this.shortcut=const {},
     this.nested = false,
     this.collection = 0,
     this.title = '资源',
@@ -1651,7 +1665,7 @@ class WorkPage extends StatefulWidget {
   final Store store;
   final String author, title, initialKind;
   final bool searchMode, nested, select;
-  final RowData initialRule;
+  final RowData initialRule,shortcut;
   final int collection;
   final RowData? creator;
   @override
@@ -1679,7 +1693,7 @@ class _WorkPageState extends State<WorkPage> {
     'size': '体积从大到小',
     'smallest': '体积从小到大',
   };
-  late String sort = store.order('workOrder', orders);
+  late String sort = label(widget.shortcut,'sort',store.order('workOrder', orders));
 
   int days = 0;
 
@@ -1693,7 +1707,7 @@ class _WorkPageState extends State<WorkPage> {
   }
 
   late String author = widget.author;
-  late String layout = label(store.appearance, 'workLayout', 'dense');
+  late String layout = label(widget.shortcut,'layout',label(store.appearance, 'workLayout', 'dense'));
   bool get grid => layout != 'list';
   RowData get scope => {
     'kind': kind,
@@ -1801,30 +1815,27 @@ class _WorkPageState extends State<WorkPage> {
         open: chosen.isNotEmpty,
         builder: (context) => Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Wrap(
-            spacing: 4,
-            children: [
-              prism.TextButton(
-                onPressed: () => _inspect(context, store, chosen.keys.toList()),
-                child: const Text('智能整理'),
-              ),
-              prism.TextButton(
-                onPressed: () => addTo(context, store, chosen.keys.toList()),
-                child: const Text('加入收藏夹'),
-              ),
-              prism.TextButton(
-                onPressed: () =>
-                    action(context, 'share', {'ids': chosen.keys.toList()}),
-                child: const Text('分享'),
-              ),
-              prism.TextButton(
-                onPressed: () => remove(context, store, chosen).then((removed) {
-                  if (mounted && removed) setState(chosen.clear);
-                }),
-                child: const Text('删除'),
-              ),
-            ],
-          ),
+                child:_glassBar(context,store,_tools231([
+                    _tool231('打标签',()=>_edit231(context,store,chosen.keys.toList())),
+                    _tool231('教 AI',()async{
+                      final msg=await _ai('enroll',{'ids':chosen.keys.toList(),'value':false});
+                      if(!context.mounted)return;
+                      if(msg!='已加入'){await _report(context,store,msg);return;}
+                      await pushLibraryPage<void>(context,_Training23(store));
+                    }),
+                    _tool231('分析',()=>pushLibraryPage<void>(context,_Plan231(store,ids:chosen.keys.toList()))),
+                    _tool231('更多',()async{
+                      final op=await modal<String>(context,store:store,title:'已选 ${chosen.length} 件',content:Column(mainAxisSize:MainAxisSize.min,children:[
+                        for(final k in ['加入收藏夹','分享','删除','智能整理'])LibraryRow(title:Text(k),onTap:()=>Navigator.of(context).pop(k))
+                      ]));
+                      if(!context.mounted||op==null)return;
+                      final ids=chosen.keys.toList();
+                      if(op=='加入收藏夹')await addTo(context,store,ids);
+                      if(op=='分享')await action(context,'share',{'ids':ids});
+                      if(op=='智能整理')_inspect(context,store,ids);
+                      if(op=='删除'&&await remove(context,store,chosen)&&mounted)setState(chosen.clear);
+                    }),
+                  ])),
         ),
       ),
       _LibraryFeed(
@@ -3012,6 +3023,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
             _section('外观与动效'),
+            prism.Card(child:LibraryRow(title:const Text('字体与密度'),trailing:Text('${label(store.appearance,"density","标准")} · ${label(store.appearance,"typeSize","100")}%'),onTap:()=>pushLibraryPage<void>(context,_Readability(store)))),
             prism.Card(
               padding: EdgeInsets.zero,
               child: LibraryRow(

@@ -11,7 +11,7 @@ import static com.hhst.dydownloader.library.Vision.*;
 public class VisionDatabase {
  static Connection db;
  static Set<String> ids(Map<String,Object> m)throws Exception{
-   var sql=AiIndex.filter(new MethodCall("works",m),0,json.createObjectNode().put("镜框","眼镜"));
+   var sql=AiIndex.filter(new MethodCall("works",m),0,json.createObjectNode().put("镜框","眼镜").put("眼镜娘","眼镜"));
    var params=new Object[sql.getArgCount()];
    sql.bindTo((SupportSQLiteProgram)Proxy.newProxyInstance(VisionDatabase.class.getClassLoader(),new Class<?>[]{SupportSQLiteProgram.class},
     (p,method,a)->{params[(int)a[0]-1]=a[1];return null;}));
@@ -21,6 +21,37 @@ public class VisionDatabase {
      try(var r=stmt.executeQuery()){while(r.next())check(result.add(r.getString("text")));}
    }
    return result;
+ }
+ static void contract(Statement st,com.fasterxml.jackson.databind.JsonNode data)throws Exception{
+   st.execute("DELETE FROM resources");
+   st.execute("DELETE FROM library_memberships");
+   var insert=db.prepareStatement("INSERT INTO ai_hit VALUES(?,?,?,?,?,?,?,'test')");
+   var works=data.path("work_anchors");
+   for(int id=1;id<=works.size();id++){
+     st.execute("INSERT INTO resources(id,text) VALUES("+id+",'"+id+"')");
+     if(id!=6)st.execute("INSERT INTO ai_state VALUES("+id+",1,0,0,0,'OpenAI','test','完成','','','')");
+     for(var f:works.path(""+id)){
+       String item=f.get(0).asText();
+       for(var tag:f.get(4)){
+         insert.setLong(1,id);insert.setLong(2,id*10L+(item.equals("a")?1:2));insert.setInt(3,0);insert.setInt(4,f.get(3).asInt());
+         insert.setInt(5,0);insert.setString(6,tag.asText());insert.setString(7,item+":"+f.get(1).asText()+":"+f.get(2).asText());
+         insert.executeUpdate();
+       }
+     }
+   }
+   insert.close();
+   st.execute("INSERT INTO ai_hit VALUES(4,4,0,-1,1,'白衬衫','*','test'),(7,7,0,-1,-1,'眼镜','*','test')");
+   int n=0;
+   for(var q:data.path("queries")){
+     var args=new HashMap<String,Object>();
+     for(String key:List.of("all","any","exclude","sameFrame"))
+       if(q.has(key))args.put(switch(key){case "exclude"->"no";case "sameFrame"->"same";default->key;},json.convertValue(q.get(key),Object.class));
+     var expected=new TreeSet<String>();q.get("ids").forEach(x->expected.add(x.asText()));
+     var actual=ids(args);
+     System.out.println("T05 "+(++n)+" expected="+expected+" actual="+actual);
+     check(actual.equals(expected));
+   }
+   check(n==7);
  }
  static void cases(Statement st)throws Exception{
    var data=json.readTree(new java.io.File("app/src/test/resources/dfai/cases.json"));
@@ -83,6 +114,7 @@ public class VisionDatabase {
    catch(IllegalArgumentException expected){check(expected.getMessage().contains("冲突"));}
    for(int n=1;n<=3;n++){
      st.execute("INSERT INTO resources(id,text,mediaKind,createTime) VALUES("+n+",'"+(char)(64+n)+"','video',"+System.currentTimeMillis()+")");
+     st.execute("INSERT INTO ai_state VALUES("+n+",1,0,0,0,'OpenAI','test','完成','','','')");
      st.execute("INSERT INTO ai_hit VALUES("+n+","+n+",0,100,0,'眼镜','f1','眼镜')");
      st.execute("INSERT INTO ai_hit VALUES("+n+","+n+",0,"+(n==2?200:100)+",0,'对镜拍','f"+(n==2?2:1)+"','对镜拍')");
    }
@@ -207,6 +239,14 @@ public class VisionDatabase {
      ((androidx.room.migration.Migration)field.get(null)).migrate(real);
      field=AppDatabase.class.getDeclaredField("MIGRATION_14_15");field.setAccessible(true);
      ((androidx.room.migration.Migration)field.get(null)).migrate(real);
+     field=AppDatabase.class.getDeclaredField("MIGRATION_15_16");field.setAccessible(true);
+     st.execute("INSERT INTO ai_hit VALUES(1,1,1,0,0,'跳舞','f1','old')");
+     ((androidx.room.migration.Migration)field.get(null)).migrate(real);
+     check(query("SELECT count(*) FROM ai_hit WHERE tag='舞蹈'")==1);
+     field=AppDatabase.class.getDeclaredField("MIGRATION_16_17");field.setAccessible(true);
+     ((androidx.room.migration.Migration)field.get(null)).migrate(real);
+     check(query("SELECT count(*) FROM df_alias_log WHERE original='跳舞'")==1);
+     st.execute("DELETE FROM ai_hit");
      field=AppDatabase.class.getDeclaredField("AI_INVALIDATION");field.setAccessible(true);
      ((RoomDatabase.Callback)field.get(null)).onOpen(real);
      check(query("SELECT workId FROM library_memberships")==1);
@@ -246,7 +286,7 @@ public class VisionDatabase {
      search("",List.of("sequence"),empty,empty,true,0);
      search("",List.of("sequence"),empty,empty,false,1);
      st.execute("UPDATE resources SET downloadPath='other' WHERE id=1");
-     check(query("SELECT count(*) FROM ai_review")==0&&query("SELECT count(*) FROM ai_feedback")==0);
+     check(query("SELECT count(*) FROM ai_review")==0&&query("SELECT count(*) FROM ai_feedback WHERE learn=1")==0&&query("SELECT count(*) FROM ai_feedback WHERE learn=0")==2);
      check(query("SELECT n FROM ai_watch")==3&&query("SELECT count(*) FROM ai_trial WHERE labels IS NOT NULL")==0);
      System.out.println("PASS v15 watch / scope / votes deduplication / holdout / replacement");
      check(query("SELECT count(*) FROM preview_frames")==0);
@@ -274,7 +314,29 @@ public class VisionDatabase {
      }
      st.execute("DELETE FROM resources WHERE id IN (101,102)");
      System.out.println("PASS download priority / no reseed / preserve generation");
+     st.execute("WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<568) INSERT INTO resources(id,text,mediaKind) SELECT x,'w'||x,'image' FROM n");
+     st.execute("INSERT INTO ai_state VALUES(1,1,0,0,0,'OpenAI','demo','完成','','','')");
+     st.execute("INSERT INTO ai_hit VALUES(1,1,0,-1,0,'双人舞','seq:f1','dance')");
+     for(var e:Map.of("empty",0,"pending",567,"done",1).entrySet()){
+       var params=new ArrayList<Object>();
+       var prefix=SmartGroups.scoped(new MethodCall("works",Map.of("state",e.getKey())),json.createObjectNode(),params);
+       check(query(prefix+"SELECT count(*) FROM scope",params.toArray())==e.getValue());
+     }
+     st.execute("INSERT INTO df_profile VALUES(2,'{}','offline','','1',0,0)");
+     st.execute("INSERT INTO df_prior VALUES(1,2,'[]')");
+     st.execute("UPDATE resources SET sizeBytes=182 WHERE id=2");
+     check(query("SELECT count(*) FROM df_profile WHERE work=2")==0&&query("SELECT count(*) FROM df_prior WHERE work=2")==0);
+     st.execute("INSERT INTO ai_state SELECT id,2,1,0,0,'OpenAI','demo','旧队列待报价','','','' FROM resources WHERE id<>1");
+     check(query("SELECT count(*) FROM library_works w WHERE "+AiIndex.QUOTABLE)==567);
+     System.out.println("PASS offline invalidation without ai_state / held queue 567");
+     check(ids(Map.of("all",List.of("舞蹈"))).size()==1);
+     check(ids(Map.of("all",List.of("舞蹈"),"same",true)).isEmpty());
+     st.execute("INSERT INTO ai_hit VALUES(1,1,0,-1,-1,'舞蹈','*','blocked')");
+     check(ids(Map.of("all",List.of("舞蹈"))).isEmpty());
+     st.execute("DELETE FROM resources");
+     System.out.println("DF23 568 pending=567 empty=0 done=1 parent works only; manual veto PASS");
      bench(st);cases(st);added(st);
+     if(args.length>0)contract(st,json.readTree(new java.io.File(args[0])).path("tags"));
      System.out.println("PASS migration / membership / terms / same frame / manual / revision / cascade / usage");
    }
  }

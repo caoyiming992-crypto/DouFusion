@@ -11,6 +11,12 @@ List<Widget> _evidence(
       title: Text(label(review, 'scope')),
       subtitle: Text(label(review, 'version')),
     ),
+  for (final row in Store.rowList(review['neighbors']))
+    LibraryRow(
+      title: Text(label(row, 'tag')),
+      subtitle: Text(label(row, 'why')),
+      trailing: _jump('判断', () => vote(label(row, 'tag'), 1)),
+    ),
   for (final r in Store.rowList(review['candidates']))
     _panel(
       c,
@@ -55,6 +61,7 @@ class _ReviewPage extends StatefulWidget {
 class _RulesState extends State<_ReviewPage> {
   Store get store => widget.store;
   RowData info = {}, settings = {};
+  bool technical = false;
   String query = '', filter = '';
   @override
   void initState() {
@@ -127,12 +134,40 @@ class _RulesState extends State<_ReviewPage> {
         c,
         store,
         {
-          for (final v in ['经济', '均衡', '高精度']) v: v,
+          for (final v in ['智能', '经济', '均衡', '高精度']) v: v,
         },
         label(info, 'profile', '均衡'),
         (v) => change('precision', v),
       ),
       const Text('只影响后续分析。每批最多 6 张，长视频可能分批收费。预览与风格只作建议，受限风格须逐件核实。'),
+      const Text('11 秒视频 · 经济最多 4 帧，均衡 8 帧，高精度 12 帧，智能按片长和场景去重，长视频约束采样上限。'),
+      _jump('按当前档位估价', () => pushLibraryPage<void>(c, _QuotePage(store))),
+      const Text('观察重点 · 优先说明，不放宽证据要求'),
+      Wrap(
+        spacing: 4,
+        children: [
+          for (final name in [
+            '私人审美',
+            '穿搭',
+            '表演风格',
+            '动作',
+            '造型反差',
+            '配饰',
+            '拍摄方式',
+            '场景',
+          ])
+            prism.Chip(
+              label: name,
+              selected: _strings(settings['focus']).contains(name),
+              onPressed: () => change(
+                'focus',
+                !_strings(settings['focus']).contains(name),
+                name,
+              ),
+            ),
+        ],
+      ),
+      _jump('存储与应用锁', () => pushLibraryPage<void>(c, PreviewSettings(store))),
       for (final e in {'learn': '从人工纠正学习', 'mature': '受限风格复核'}.entries)
         _panel(
           c,
@@ -140,7 +175,7 @@ class _RulesState extends State<_ReviewPage> {
             title: Text(e.value),
             subtitle: Text(
               e.key == 'learn'
-                  ? '同类至少 5 件，80% 一致才调整候选顺序。仅本地生效。'
+                  ? '明确授权的正反例只在手机上使用，不增加请求。'
                   : '需媒体库锁和可靠成年依据。限制展示 仅为本机内容分级。',
             ),
             trailing: _jump(
@@ -205,15 +240,19 @@ class _RulesState extends State<_ReviewPage> {
                 ),
               ),
       ),
+      _jump(
+        technical ? '收起技术详情' : '技术详情',
+        () => setState(() => technical = !technical),
+      ),
       for (final r in rows)
         _panel(
           c,
           LibraryRow(
             title: Text(
-              '${label(r, 'display').isEmpty ? r['tag'] : r['display']} · ${r['mode']}',
+              '${label(r, 'display').isEmpty ? r['tag'] : r['display']}${technical ? " · ${r['mode']}" : ""}',
             ),
             subtitle: Text(
-              '${r['custom'] == true ? '同名自定义优先 · ' : ''}${r['source']} · ${info['revision']} · ${r['category']} · 至少 ${r['minEvidence']} 处\n${r['include']}\n排除 · ${r['exclude']}',
+              '${r['custom'] == true ? '同名自定义优先 · ' : ''}${technical ? " ${r['source']} · ${info['revision']} · " : ""}${r['category']} · 至少 ${r['minEvidence']} 处\n${r['include']}\n排除 · ${r['exclude']}',
             ),
             onTap: () => edit(r),
             trailing: _jump(
