@@ -80,6 +80,7 @@ public class PrivateLibraryTest {
     }
     try(var out=new FileOutputStream(still)){
       var bitmap=Bitmap.createBitmap(960,540,Bitmap.Config.ARGB_8888);bitmap.eraseColor(Color.GREEN);
+      var stroke=new Paint();stroke.setColor(Color.WHITE);new Canvas(bitmap).drawCircle(520,275,72,stroke);
       assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG,96,out));bitmap.recycle();
     }
     var root=add(0,"",still,false);
@@ -134,6 +135,9 @@ public class PrivateLibraryTest {
     assertFalse("missing frames "+PreviewJob.settings(c),PreviewJob.frames(c,movie).isEmpty());
     assertTrue(PreviewJob.frames(c,movie).get(0).get("atMs") instanceof Long);
     idx.seed(true,0,"DeepSeek","deepseek-flash");
+    assertEquals("manual work excluded from history",0,idx.value("SELECT count(*) FROM ai_state WHERE work=?",root.id));
+    // Explicit opt-in for the manually tagged item, then exercise deduplication and recovery.
+    idx.db.runInTransaction(()->idx.write(AiIndex.INSERT+"id=?",88,0,"DeepSeek","deepseek-flash",root.id));
     idx.seed(true,0,"OpenAI","gpt-6-luna");
     assertEquals(1,idx.value("SELECT count(*) FROM ai_state WHERE work=? AND provider='DeepSeek'",root.id));
     idx.db.runInTransaction(()->idx.write("UPDATE ai_state SET status='分析中' WHERE work=?",root.id));
@@ -157,7 +161,7 @@ public class PrivateLibraryTest {
           var hits=sample.putArray("hits");
           var rules=book().new Batch(Vision.json.createArrayNode().add(Vision.json.createObjectNode().put("id","f1").put("track","preview")),false);
           for(String term:rules.keys.keySet().stream().limit(30).toList())
-            hits.addObject().put("tag",term).put("basis","离线测试").put("evidenceKind","single").putArray("frames").add("f3");
+            hits.addObject().put("tag",term).put("basis","离线测试").put("verdict","present").put("proof","visible").put("signal","fabric").put("continuity","unknown").put("subject","center").put("evidenceKind","single").putArray("frames").add("f3");
           output.putArray("choices").addObject().put("finish_reason","stop").putObject("message").put("content",sample.toString());
           return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
               .code(200).message("OK").body(okhttp3.ResponseBody.create(output.toString(),okhttp3.MediaType.get("application/json"))).build();
@@ -200,6 +204,9 @@ public class PrivateLibraryTest {
     assertEquals("",sg.edit(req("pin",fav)));
     assertEquals("",sg.edit(req("move",fav)));
     assertEquals("发型",sg.rules.get(0).get("name"));
+    // A missing tag on a work with an unknown request outcome is not negative evidence.
+    assertEquals(0,sg.preview(new io.flutter.plugin.common.MethodCall("groupPreview",rule)).get("count"));
+    idx.write("UPDATE ai_state SET status='完成' WHERE work=?",root);
     var info=sg.center(new io.flutter.plugin.common.MethodCall("groupCenter",Map.of("scope",Map.of("favorite",true))));
     var list=(List<?>)info.get("rules");
     assertEquals(2,list.size());
@@ -209,6 +216,7 @@ public class PrivateLibraryTest {
     idx.manual(id,"直播带货",1);
     assertEquals(0,sg.preview(new io.flutter.plugin.common.MethodCall("groupPreview",rule)).get("count"));
     idx.manual(id,"直播带货",0);
+    idx.write("UPDATE ai_state SET status=? WHERE work=?",AiIndex.UNKNOWN,root);
     for(var tag:List.of("长发","眼镜","对镜拍"))idx.manual(id,tag,0);
     var who=Map.of("key","DOUYIN:demo","data",Map.of("main","美食","tags",List.of("个人账号","健身")));
     assertEquals(true,sg.people(new io.flutter.plugin.common.MethodCall("creatorGroups",who)));

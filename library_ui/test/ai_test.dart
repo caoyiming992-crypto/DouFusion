@@ -71,7 +71,9 @@ void main() {
           240,
           scrollable: find.byType(Scrollable).first,
         );
-        await t.tap(find.text('高级设置'));
+        await t.ensureVisible(find.text('高级设置'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('高级设置').hitTestable());
         await t.pumpAndSettle();
         expect(find.text('思考模式'), findsOneWidget);
         expect(requests, ['switch']);
@@ -80,6 +82,8 @@ void main() {
           450,
           scrollable: find.byType(Scrollable).first,
         );
+        await t.pumpAndSettle();
+        expect(find.text('查看与更新单价').hitTestable(), findsOneWidget);
         await t.tap(find.text('查看与更新单价'));
         await t.pumpAndSettle();
         await t.scrollUntilVisible(

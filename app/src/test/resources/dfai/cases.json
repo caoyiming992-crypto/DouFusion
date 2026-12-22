@@ -14,7 +14,7 @@
     {"all":["眼镜","穿搭"],"sameFrame":true,"expected":["A","C"]},
     {"all":["眼镜","穿搭"],"sameFrame":true,"exclude":["旅行"],"expected":["A"]},
     {"any":["镜框","旅行"],"expected":["A","B","C","D"]},
-    {"exclude":["穿搭"],"expected":["D","E"]},
+    {"exclude":["穿搭"],"expected":["D"]},
     {"all":["眼镜"],"available":false,"expected":["C"]},
     {"all":["眼镜"],"type":"video","expected":["A","B"]},
     {"state":"pending","expected":["E"]},

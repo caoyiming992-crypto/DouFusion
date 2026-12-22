@@ -34,7 +34,7 @@ public final class TasteStore {
   final LocalDate today=LocalDate.now(zone);
   final List<Work> records=new ArrayList<>();
   final Map<Long,Boolean> playable=new HashMap<>();
-  final Set<String> privateWords=new HashSet<>();
+  final Set<String> privateWords=new HashSet<>(),localWords=new HashSet<>();
   boolean loaded;
   static final String PAGE="""
           SELECT w.id,w.accountKey,w.authorNickname,w.text,w.kind,r.firstDownloadedAt atTime,
@@ -47,7 +47,9 @@ public final class TasteStore {
       if(Set.of("adult","manual","account","behavior").contains(e.getValue().path("mode").asText()))privateWords.add(e.getKey());
     });
     privateWords.addAll(Vision.PRIVATE);
+    for(var row:index.rows("SELECT tag FROM df_private"))localWords.add((String)row.get("tag"));
   }
+  static final int[] SUGGESTED={5,1,10,1,3,3,30,5,3,10,60};
   static final List<String> SETS=List.of("excluded","hidden","less","ignored","picked","off");
   Set<String> set(String k){return p.getStringSet(k,Set.of());}
   int[] settings(String name,int[] defaults){
@@ -75,9 +77,19 @@ public final class TasteStore {
         index.db.runInTransaction(()->index.write("DELETE FROM ai_watch"));
         loaded=false;records.clear();playable.clear();
       }else if("enable".equals(op)||"import".equals(op)){
-        if("import".equals(op))edit.putString("windows","0-"+now+",").putLong("floor",0);
+        if("import".equals(op)){
+          if(p.contains("previousWindows"))return;
+          edit.putString("previousWindows",p.getString("windows","")).putLong("previousFloor",p.getLong("floor",0))
+            .putString("windows","0-"+now+",").putLong("floor",0);
+          if(start>0)edit.putString("previousWindows",p.getString("windows","")+start+"-"+now+",");
+        }
         if(start>0&&op.equals("enable"))return;
         edit.putBoolean("enabled",true).putLong("start",now);loaded=false;playable.clear();
+      }else if("undoImport".equals(op)&&p.contains("previousWindows")){
+        edit.putString("windows",p.getString("previousWindows","")).putLong("floor",p.getLong("previousFloor",0)).remove("previousWindows").remove("previousFloor");
+        records.clear();loaded=false;playable.clear();
+      }else if("suggested".equals(op)){
+        for(int k=0;k<SUGGESTED.length;k++)edit.putInt("t"+k,SUGGESTED[k]);
       }else if("disable".equals(op)&&start>0){
         edit.putBoolean("enabled",false).putString("windows",p.getString("windows","")+start+"-"+now+",");
         records.clear();loaded=false;
@@ -127,7 +139,7 @@ public final class TasteStore {
         Work w=batch.get(r.get("work"));String tag=AiRules.canonical((String)r.get("tag"),aliases);
         if(privateWords.contains(tag)){
           if(tag.equals("限制展示")||ai.book().rules.path(tag).path("mode").asText().equals("adult"))w.privateItem=true;
-        }else if(ai.book().rules.has(tag)&&!ai.book().disabled.contains(tag)){
+        }else if((ai.book().rules.has(tag)||localWords.contains(tag))&&!ai.book().disabled.contains(tag)){
           w.tags.add(tag);
           if(r.get("anchor")!=null)w.anchors.computeIfAbsent((String)r.get("anchor"),k->new HashSet<>()).add(tag);
         }
@@ -193,7 +205,12 @@ public final class TasteStore {
           .skip(offset).limit(40).map(Work::tile).toList());
     }
     var ranks=new ArrayList<Map<String,Object>>();
+    var counters=new LinkedHashMap<String,Integer>();
+    map.put("imported",p.contains("previousWindows"));map.put("suggested",counters);
     for(var a:all.values()){
+      a.finish(SUGGESTED,wts,a.fav,a.playKnown?a.replays:null);
+      for(var name:a.groups)counters.merge(name,1,Integer::sum);
+      a.groups.clear();a.contribution.clear();
       a.picked=pinned.contains(a.id);a.finish(thresholds,wts,a.fav,a.playKnown?a.replays:null);
       var slice=period.getOrDefault(a.id,new Author(a.id));
       var row=a.row();row.put("period",slice.d);row.put("active",slice.days.size());row.put("end",slice.latest);
@@ -215,7 +232,7 @@ public final class TasteStore {
     for(var tag:current.top(1000)){
       var r=new HashMap<String,Object>();
       r.put("tag",tag);r.put("n",current.counts.get(tag));
-      r.put("category",ai.book().rules.get(tag).path("category").asText());
+      r.put("category",ai.book().rules.path(tag).path("category").asText("本机风格"));
       if(full)r.put("delta",100d*(current.counts.get(tag)/(double)current.n-last.counts.getOrDefault(tag,0)/(double)last.n));
       profile.add(r);
     }

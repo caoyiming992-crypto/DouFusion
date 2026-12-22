@@ -107,7 +107,7 @@ final class SmartGroups {
   }
   static final String TAGS="""
       , grouped AS (
-        SELECT h.tag,h.work,row_number() OVER (PARTITION BY h.tag ORDER BY w.savedAt DESC,w.id DESC) n
+        SELECT h.tag,h.work,row_number() OVER (PARTITION BY h.tag ORDER BY coalesce((SELECT c.work=h.work FROM df_cover c WHERE c.tag=h.tag),0) DESC,w.savedAt DESC,w.id DESC) n
         FROM ai_hit h JOIN scope w ON w.id=h.work WHERE
       """+AiIndex.ACTIVE+"""
          GROUP BY h.tag,h.work)
@@ -125,6 +125,46 @@ final class SmartGroups {
     }
     return sql.toString();
   }
+  @SuppressWarnings("unchecked")
+  Map<String,Object> shortcuts()throws IOException{
+    return json.readValue(ai.shared.getString("shortcuts","{}"),Map.class);
+  }
+  @SuppressWarnings("unchecked")
+  List<Map<String,Object>> tiles(Map<String,Object> config,String prefix,List<Object> args)throws IOException{
+    var shown=new ArrayList<Map<String,Object>>();
+    if(!Boolean.TRUE.equals(config.get("manual")))return shown;
+    var options=(List<Map<String,Object>>)config.getOrDefault("tiles",List.of());
+    int limit=((Number)config.getOrDefault("limit",8)).intValue();
+    var known=new HashSet<String>();
+    for(var tag:index.rows("SELECT tag FROM df_private UNION SELECT DISTINCT tag FROM ai_hit"))known.add((String)tag.get("tag"));
+    var counts=new ArrayList<Map<String,Object>>();
+    for(boolean pinned:List.of(true,false))for(var option:options){
+      if(shown.size()>=limit||Boolean.TRUE.equals(option.get("hide"))||Boolean.TRUE.equals(option.get("pin"))!=pinned)continue;
+      String id=(String)option.get("ref");
+      var card=new HashMap<String,Object>(option);
+      var rule=new HashMap<String,Object>();
+      if(id.startsWith("g:")){
+        var original=rules.stream().filter(x->id.substring(2).equals(x.get("id"))).findFirst();
+        if(original.isEmpty())card.put("broken",true);
+        else {rule.putAll(original.get());card.put("name",rule.get("name"));}
+      }else if(id.startsWith("t:")){
+        var tag=AiRules.canonical(id.substring(2),aliases);
+        if(!known.contains(tag)&&!ai.book().rules.has(tag))card.put("broken",true);
+        rule.put("all",List.of(tag));card.put("name",ai.shared.getString("show."+tag,tag));
+      }else if(id.startsWith("s:"))rule.put("state",id.substring(2));
+      else if(id.equals("fav"))rule.put("favorite",true);
+      card.put("rule",rule);shown.add(card);
+      if(!card.containsKey("broken")&&!id.equals("taste")&&!Boolean.FALSE.equals(card.get("show")))counts.add(card);
+    }
+    for(int start=0;start<counts.size();start+=BATCH){
+      var part=counts.subList(start,Math.min(start+BATCH,counts.size()));
+      var params=new ArrayList<>(args);
+      var sql=stats(prefix,part.stream().map(x->prepare(Map.of("rule",x.get("rule"),"kind",x.getOrDefault("kind","")))).toList(),aliases,params);
+      var result=index.rows(sql,params.toArray());
+      for(int i=0;i<part.size();i++)part.get(i).put("count",result.get(i).get("count"));
+    }
+    return shown;
+  }
   Map<String,Object> center(MethodCall call)throws IOException{
     var args=new ArrayList<Object>();
     var prefix=scoped(prepare(call.argument("scope")),aliases,args);
@@ -133,7 +173,7 @@ final class SmartGroups {
     var items=new ArrayList<Map<String,Object>>();
     for(var rule:rules)items.add(new HashMap<>(rule));
     if(!home){
-      for(var state:List.of("pending","failed","empty"))items.add(new HashMap<>(Map.of("state",state)));
+      for(var state:List.of("pending","failed","empty","done","partial","ideas"))items.add(new HashMap<>(Map.of("state",state)));
     }
     if(!home)for(int start=0;start<items.size();start+=BATCH){
       var part=items.subList(start,Math.min(items.size(),start+BATCH));
@@ -142,7 +182,8 @@ final class SmartGroups {
       var rows=index.rows(sql,params.toArray());
       for(int i=0;i<part.size();i++)part.get(i).putAll(rows.get(i));
     }
-    return Map.of("tags",tags,"rules",items.subList(0,rules.size()),"states",items.subList(rules.size(),items.size()),
+    var config=shortcuts();
+    return Map.of("shortcuts",config,"tiles",home?tiles(config,prefix,args):List.of(),"tags",tags,"rules",items.subList(0,rules.size()),"states",items.subList(rules.size(),items.size()),
         "display",ai.shared.getAll().entrySet().stream().filter(e->e.getKey().startsWith("show.")).collect(java.util.stream.Collectors.toMap(e->e.getKey().substring(5),e->e.getValue())),
         "outfits",home?Map.of():json.convertValue(ai.delta.path("categories"),Map.class),
         "aliases",json.convertValue(aliases,Map.class),
@@ -211,6 +252,10 @@ final class SmartGroups {
     index.db.runInTransaction(()->{
       // An explicit exclusion takes precedence over an older manual inclusion.
       index.write("DELETE FROM ai_hit WHERE manual=1 AND tag IN (?,?) AND work IN (SELECT work FROM ai_hit WHERE manual=-1 AND tag IN (?,?))",from,into,from,into);
+      index.write("UPDATE ai_feedback SET tag=? WHERE tag=?",into,from);
+      index.write("DELETE FROM df_answer WHERE tag=?",from);
+      index.write("DELETE FROM df_prediction WHERE tag=?",from);
+      index.write("DELETE FROM ai_hit WHERE frame='work:personal' AND tag=?",from);
       index.write("UPDATE OR IGNORE ai_hit SET tag=? WHERE tag=?",into,from);
       index.write("DELETE FROM ai_hit WHERE tag=?",from);
     });

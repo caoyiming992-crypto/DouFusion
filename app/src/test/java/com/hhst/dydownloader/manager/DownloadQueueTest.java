@@ -25,6 +25,35 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 public class DownloadQueueTest {
+  @Test public void newSaveWakesWaitingAnalysisWithoutHoldingQueueLock() throws Exception {
+    var current = task(Platform.DOUYIN, "burst", DownloadTask.Status.DOWNLOADING);
+    var next = task(Platform.DOUYIN, "next-burst", DownloadTask.Status.QUEUED);
+    clearTasks();
+    var waiter = new FutureTask<>(() -> {
+      DownloadQueue.awaitSaveGap(5000);
+      return DownloadQueue.hasWaitingTasks();
+    });
+    var worker = new Thread(waiter, "local-analysis");
+    try {
+      currentTasks().add(current);
+      DownloadQueue.completeTask(current, () -> {});
+      worker.start();
+      long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+      while (worker.getState() != Thread.State.TIMED_WAITING && !waiter.isDone() && System.nanoTime() < until)
+        Thread.sleep(2);
+      assertEquals(Thread.State.TIMED_WAITING, worker.getState());
+      synchronized (DownloadQueue.class) {
+        currentTasks().add(next);
+        DownloadQueue.class.notifyAll(); // same signal as a completed admission
+      }
+      assertTrue(waiter.get(1, TimeUnit.SECONDS));
+    } finally {
+      waiter.cancel(true);
+      worker.join(1000);
+      clearTasks();
+    }
+  }
+
   @Test public void deletingASlideProtectsParentAndOnlyFetchesRelevantHistoryKeys() throws Exception {
     Field initialized = DownloadQueue.class.getDeclaredField("initialized");
     Field deferred = DownloadQueue.class.getDeclaredField("historyDeferred");

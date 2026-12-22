@@ -4,6 +4,8 @@ plugins {
 }
 
 android {
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("offline231/assets"))
+    androidResources.noCompress += "onnx"
     namespace = "com.hhst.dydownloader"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
@@ -12,8 +14,8 @@ android {
         applicationId = "org.doufusion.personal"
         minSdk = 34
         targetSdk = 36
-        versionCode = 27
-        versionName = "2.2.1"
+        versionCode = 29
+        versionName = "2.3.1"
         if (providers.gradleProperty("arm64Only").orNull == "true") {
             ndk.abiFilters += "arm64-v8a"
         }
@@ -51,6 +53,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(files(layout.buildDirectory.file("offline231/ort.aar")))
     implementation("org.doufusion.media.library_ui:flutter_release:1.0")
     compileOnly("de.robv.android.xposed:api:82")
     implementation(libs.appcompat)

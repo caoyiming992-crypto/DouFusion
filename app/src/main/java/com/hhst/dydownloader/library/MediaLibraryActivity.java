@@ -240,11 +240,11 @@ public final class MediaLibraryActivity extends FlutterActivity {
 
   private void call(MethodCall call, MethodChannel.Result result) {
     switch (call.method) {
-      case "exportBlind" -> {
+      case "exportBlind","export231" -> {
         if(exporting!=null||LibraryLock.blocked(this)){result.success(false);return;}
         exporting=result;
         try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"blind.jsonl"),3218);}
+            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,call.method.equals("export231")?"DouFusion-diagnostics.json":"blind.jsonl"),call.method.equals("export231")?3219:3218);}
         catch(android.content.ActivityNotFoundException e){exporting=null;result.success(false);}
       }
       case "queueVisibility" -> {
@@ -324,7 +324,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
         var selected = call.method.equals("saveWorkLink") ? linkedWork : null;
         var executor = switch (call.method) {
           case "thumb","aiFrame","avatar" -> thumbnails;
-          case "blind" -> links;
+          case "duel23","blind","quote23","similar23","recalc23","train23" -> links;
           case "aiAction" -> Set.of("compare","models","test").contains(str(call,"action"))?links:queries;
           case "retainOriginals", "clearOriginals" -> copies;
           default -> queries;
@@ -456,7 +456,23 @@ public final class MediaLibraryActivity extends FlutterActivity {
           if(!libraryVisible||LibraryLock.blocked(this)||owner.index.busy())throw new AiLibrary.Halt("请解锁，并在下载结束后于前台操作");
         }).page(call);
       }
-      case "aiSettings" -> {return new AiLibrary(this).settings();}
+      case "duel23" -> {
+        var owner=new AiLibrary(this);
+        return Duel23.run(owner,call,ids(call),()->{
+          if(!libraryVisible||LibraryLock.blocked(this)||owner.index.busy())throw new AiLibrary.Halt("已暂停 · 下载优先或页面已关闭");
+        });
+      }
+      case "stop23" -> {Duel23.cancelled=str(call,"trial");return true;}
+      case "aiSettings" -> {
+        var ai=new AiLibrary(this);
+        var info=ai.settings();
+        if(flag(call,"queue")&&(long)info.get("remaining")>0){
+          var quote=new Quote23(ai).quote(0,false,false,List.of());
+          if((boolean)quote.get("valid")){info.put("estimate",quote.get("cost"));info.put("estimateFrames",quote.get("frames"));}
+        }
+        return info;
+      }
+      case "saveShortcuts" -> {return AiLibrary.prefs(this).edit().putString("shortcuts",Vision.json.writeValueAsString(call.arguments)).commit();}
       case "creatorGroups" -> {return new SmartGroups(new AiLibrary(this)).people(call);}
       case "groupCenter", "groupPreview", "groupEdit", "wordImpact" -> {
         var groups=new SmartGroups(new AiLibrary(this),availability);
@@ -467,10 +483,41 @@ public final class MediaLibraryActivity extends FlutterActivity {
           default -> groups.edit(call);
         };
       }
+      case "brief231" -> {return new AiIndex(database).value("SELECT count(*) FROM ai_state WHERE status IN ('待分析','分析中','提取中','限流')");}
+      case "replies231" -> {return Reply231.detail(new AiLibrary(this),id);}
+      case "catalog231" -> {return new Catalog231(new AiLibrary(this)).catalog(id);}
+      case "events231" -> {return new Catalog231(new AiLibrary(this)).events(offset(call));}
+      case "tasks231" -> {return new Catalog231(new AiLibrary(this)).tasks(offset(call),str(call,"tab"));}
+      case "plan231" -> {return new Order231(new AiLibrary(this)).preview(Order231.scope(call));}
+      case "train23" -> {
+        return new Training23(new AiLibrary(this)).page(id,()->{
+          if(!libraryVisible||LibraryLock.blocked(this)||new AiIndex(database).busy()||getSystemService(android.os.PowerManager.class).getCurrentThermalStatus()>=android.os.PowerManager.THERMAL_STATUS_MODERATE)
+            throw new AiLibrary.Halt("已暂停");
+        });
+      }
+      case "local23" -> {
+        var ai=new AiLibrary(this);var local=new Local23(ai);
+        var checks=new ArrayList<Map<String,Object>>();
+        for(var r:ai.index.rows("SELECT tag FROM df_private UNION SELECT tag FROM ai_feedback WHERE learn=1 UNION SELECT tag FROM df_prediction"))
+          checks.add(local.validation((String)r.get("tag")));
+        return Map.of("checks",checks,"learn",ai.shared.getBoolean("learn",false),"personal",ai.shared.getBoolean("personal",true),
+          "stats",new AiReview(ai).stats(),"revision",local.revision(),"history",new Training23(ai).status());
+      }
+      case "recalc23" -> {return new Local23(new AiLibrary(this)).recalc(ids(call),Boolean.TRUE.equals(call.argument("apply")),number(call,"revision"));}
+      case "quote23" -> {
+        var ai=new AiLibrary(this);
+        var selection=ids(call);
+        boolean exact=Boolean.TRUE.equals(call.argument("exact"));
+        return new Quote23(ai).quote(offset(call),Boolean.TRUE.equals(call.argument("video")),exact,selection);
+      }
+      case "similar23" -> {return new Local23(new AiLibrary(this)).similar(id,str(call,"focus"));}
       case "aiDetail" -> {
         var ai=new AiIndex(database);
         var state=ai.rows("SELECT provider,target,version,status,summary,adult FROM ai_state WHERE work=?",id);
-        return Map.of("state",state.isEmpty()?Map.of():state.get(0),"hits",ai.evidence(id),"review",new AiReview(new AiLibrary(this)).detail(id),
+        var hits=ai.evidence(id);
+        var tags=new LinkedHashSet<String>();
+        for(var h:hits)if((long)h.get("manual")>=0)tags.add((String)h.get("tag"));
+        return Map.of("issues",ai.rows("SELECT * FROM df_issue WHERE work=?",id),"visible",new ArrayList<>(AiRules.visible(tags)),"state",state.isEmpty()?Map.of():state.get(0),"hits",hits,"review",new AiReview(new AiLibrary(this)).detail(id),
             "calls",ai.rows("SELECT provider,model,stamp,input+output tokens,amount,pending FROM ai_usage WHERE work=? ORDER BY stamp DESC LIMIT 12",id));
       }
       case "aiFrame" -> {
@@ -700,12 +747,17 @@ public final class MediaLibraryActivity extends FlutterActivity {
   }
 
   @Override protected void onActivityResult(int code, int status, Intent data) {
-    if(code==3218&&exporting!=null){
+    if(code==3219){
+      if(status==RESULT_OK&&data!=null&&channel!=null&&data.getBooleanExtra("trainingNext",false)){channel.invokeMethod("trainingNext",null);return;}
+      if(status==RESULT_OK&&data!=null&&channel!=null)channel.invokeMethod("inspect23",data.getLongExtra("editWork",0));
+      return;
+    }
+    if((code==3218||code==3219)&&exporting!=null){
       var reply=exporting;exporting=null;
       if(status!=RESULT_OK||data==null||data.getData()==null){reply.success(false);return;}
       links.execute(()->{
         try{
-          var content=new Blind(new AiLibrary(this),()->{}).export();
+          var content=code==3219?Reply231.export(new AiLibrary(this)):new Blind(new AiLibrary(this),()->{}).export();
           if(LibraryLock.blocked(this)){reply.success(false);return;}
           try(var out=getContentResolver().openOutputStream(data.getData(),"wt")){
             if(out==null)throw new IOException();
@@ -855,6 +907,11 @@ public final class MediaLibraryActivity extends FlutterActivity {
 
   private static List<Map<String,Object>> works(AppDatabase database,List<LibraryWork.Snapshot> page) {
     var values=page.stream().map(MediaLibraryActivity::work).toList();
+    if(!values.isEmpty()){
+      var states=new HashMap<Object,Object>();
+      for(var r:new AiIndex(database).rows("SELECT s.work,coalesce(d.stage||' · '||d.reason,s.status) status FROM ai_state s LEFT JOIN df_issue d ON d.work=s.work AND s.status=d.reason WHERE s.work IN ("+AiIndex.marks(values.size())+")",page.stream().map(w->w.id).toArray()))states.put(r.get("work"),r.get("status"));
+      for(var v:values)if(states.containsKey(v.get("id")))v.put("analysis",states.get(v.get("id")));
+    }
     var ids=page.stream().filter(w->"video".equals(w.kind)).map(w->w.id).toArray();
     if(ids.length>0){
       var durations=new HashMap<Object,Object>();

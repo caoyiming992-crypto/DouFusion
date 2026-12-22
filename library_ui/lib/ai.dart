@@ -31,19 +31,46 @@ class AiPage extends StatefulWidget {
 class _AiPageState extends State<AiPage> {
   RowData data = {};
   bool ratesOpen = false;
+  Timer? repaint;
+  int loadId = 0;
+  void progress() {
+    if (widget.panel != '历史作品分析' ||
+        repaint != null ||
+        !store.changes.value.any(
+          (e) => {'ai_state', 'availability', 'download_tasks'}.contains(e),
+        ))
+      return;
+    repaint = Timer(const Duration(milliseconds: 700), () {
+      repaint = null;
+      if (mounted && !busy && ModalRoute.of(context)?.isCurrent == true)
+        refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    repaint?.cancel();
+    store.changes.removeListener(progress);
+    super.dispose();
+  }
+
   bool busy = false;
   String get provider => label(data, 'provider');
   Store get store => widget.store;
   @override
   void initState() {
     super.initState();
+    store.changes.addListener(progress);
     refresh();
   }
 
   Future<void> refresh() async {
+    final request = ++loadId;
     try {
-      final row = _map(await Store.call('aiSettings'));
-      if (mounted) setState(() => data = row);
+      final row = _map(
+        await Store.call('aiSettings', {'queue': widget.panel == '历史作品分析'}),
+      );
+      if (mounted && request == loadId) setState(() => data = row);
     } on PlatformException catch (e) {
       if (mounted) await _report(context, store, e.message ?? '读取失败');
     }
@@ -114,7 +141,9 @@ class _AiPageState extends State<AiPage> {
     if (v != null) await configure(key, v);
   }, '${data[key]}');
   Widget toggle(String key, String title) {
-    void change(bool v) => configure(key, v);
+    void change(bool v) {
+      if(key=='duo231'){post(key,{'value':v});}else{configure(key,v);}
+    }
     return LibraryRow(
       title: Text(title),
       trailing: store.effects('switch')
@@ -174,6 +203,17 @@ class _AiPageState extends State<AiPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _heading(c,'手机离线整理'),
+        _panel(c,Column(children:[
+          item('本地视觉模型',data['device']==true?'SigLIP 2 · 已安装':'检查安装包',tap:()=>_report(c,store,'模型随安装包提供，断网可用。当前缓存 ${number(data,"deviceCount")} 件特征。普通视觉词仅覆盖部分词库，不能判断年龄或私密分级。')),
+          item('自动整理新下载',data['deviceAuto']==true?'本机开启':'已关闭',tap:()=>post('deviceAuto',{'value':data['deviceAuto']!=true})),
+          item('跟随词库识别标题',data['title231']==true?'已开启 · 关闭会移除标题依据':'关闭 · 支持别名、自建词和话题',tap:()=>post('title231',{'value':data['title231']!=true})),
+          if (data['title231']==true) item('整理已有标题','不发网 · 不计作同画面证据',tap:()=>post('titlesHistory',{})),
+          item('分析历史作品','范围与报价',tap:()=>pushLibraryPage<void>(c,_Plan231(store))),
+          item('AI 任务中心','进度与记录',tap:()=>pushLibraryPage<void>(c,_Tasks231(store))),
+          item('智能分组与标签','我的词库与分组',tap:()async{await _center(c,store);if(mounted)await refresh();}),
+        ])),
+        _heading(c,'可选云端服务'),
         _panel(
           c,
           Column(
@@ -207,15 +247,28 @@ class _AiPageState extends State<AiPage> {
           c,
           Column(
             children: [
-              toggle('auto', '自动分析新作品'),
+              if(provider=='DeepSeek') ...[
+                toggle('duo231','同帧并行 · DeepSeek 与本机'),
+                const Padding(padding:EdgeInsets.fromLTRB(16,0,16,8),child:Text('仅在你已允许的普通云分析时启用。复用相同画面，不额外调用云端。下载忙时本机让行。')),
+              ],
+              toggle('auto', '云端自动分析新作品'),
               item(
-                '智能分组与标签',
-                '',
+                '我的审美',
+                data['learn'] == true ? '允许学习' : '学习暂停',
                 tap: () async {
-                  await _center(c, store, manage: true);
-                  if (mounted) await refresh();
+                  await pushLibraryPage<void>(c, _Learning(store));
+                  await refresh();
                 },
               ),
+              item(
+                '比较两个模型',
+                '选择作品',
+                tap: () => pushLibraryPage<void>(
+                  c,
+                  WorkPage(store: store, nested: true, select: true),
+                ),
+              ),
+
               item('历史作品分析', '待分析 ${number(data, "remaining")} 件'),
             ],
           ),
@@ -343,15 +396,34 @@ class _AiPageState extends State<AiPage> {
                         section('队列与历史作品', [
                           LibraryRow(
                             title: Text(stats.isEmpty ? '当前没有任务' : stats),
-                            subtitle: Text(label(data, 'reason')),
+                            subtitle: Text(
+                              [
+                                label(data, 'progress'),
+                                label(data, 'reason'),
+                                if (data.containsKey('spent'))
+                                  '今日含预留 ${_money23(data["spent"])} · 每件均费 ${_money23(data["avg"])} ${provider == "DeepSeek" ? "元" : "美元"}',
+                                if (data.containsKey('estimate'))
+                                  '当前配置剩余估价 ${_money23(data["estimate"])} · ${number(data, "estimateFrames")} 帧',
+                                if (number(data, 'waiting') > 0)
+                                  number(data, 'seconds') > 0
+                                      ? '约需 ${number(data, "seconds")} 秒，不含排队'
+                                      : '耗时暂无样本',
+                              ].where((x) => x.isNotEmpty).join('\n'),
+                            ),
                           ),
-                          confirm(
-                            'history',
-                            '增量分析历史作品',
-                            '将有权分析的本地压缩画面发给 $provider。受网络、预算及系统调度限制。预计费用仅供参考。',
-                            '剩余 ${data["remaining"]} 件 · 约 ${data["frames"]} 帧 · ${data["estimate"]} Token · $currency${_price(data["estimateCost"])}',
-                          ),
+                          link('选择条数与报价', () async {
+                            await pushLibraryPage<void>(
+                              context,
+                              _Plan231(store),
+                            );
+                            await refresh();
+                          }, '查看本次可选范围和实际数量'),
                           toggle('paused', '暂停任务'),
+                          link(
+                            '本地复核旧标签',
+                            () => post('audit'),
+                            '撤下明确矛盾的模型依据，保留人工标签和原始报告，不联网',
+                          ),
                           link(
                             '重试明确失败的任务',
                             () => post('retry'),
@@ -383,6 +455,24 @@ class _AiPageState extends State<AiPage> {
                             'total': '累计',
                           }.entries)
                             usage(e.value, _map(data[e.key]), currency),
+                          link(
+                            '按件试算',
+                            () => pushLibraryPage<void>(
+                              context,
+                              _Plan231(store),
+                            ),
+                            '未分析 ${data["remaining"]} 件',
+                          ),
+                          edit('single', '单次上限'),
+                          edit('batch', '每批上限'),
+                          if (!ds) edit('fx', '美元兑人民币 · 手动汇率'),
+                          for (final e in Store.rowList(data['recentCost']))
+                            LibraryRow(
+                              title: Text(
+                                '预计 ${_money23(e["estimate"])} · ${e["pending"] == 1 ? "预占" : "结算"} ${_money23(e["amount"])}',
+                              ),
+                              subtitle: Text(label(e, 'price')),
+                            ),
                           edit('day', '每日上限'),
                           edit('month', '每月上限'),
                           const LibraryRow(
@@ -403,7 +493,7 @@ class _AiPageState extends State<AiPage> {
                             refresh();
                           }, label(data, 'precision')),
                           link(
-                            '盲标与模型评估',
+                            '识别评估 · 高级',
                             () =>
                                 pushLibraryPage<void>(context, _Trials(store)),
                             '本地清单 · 按件授权',
@@ -426,9 +516,9 @@ class _AiPageState extends State<AiPage> {
                           ),
                           confirm(
                             'test',
-                            '测试真实视觉调用',
-                            '将产生推理费用。发送应用生成的几何图，不读取私人媒体。模型列表不能证明视觉权限。',
-                            label(data, 'last'),
+                            '几何图识别测试',
+                            '本次预留 $currency${_money23(data["demoCost"])}，可能产生费用。仅发送几何图。模型列表不能证明视觉权限。',
+                            label(data, 'demoStatus', '尚未测试几何图'),
                           ),
                           edit('timeout', '请求超时 · 秒'),
                         ]),
@@ -676,6 +766,7 @@ class _AiDetail extends StatefulWidget {
 class _AiDetailState extends State<_AiDetail> {
   Store get store => widget.store;
   List<int> get ids => widget.ids;
+  final expanded = <String>{};
   late Future<RowData> detail = load();
   Future<RowData> load() async => ids.length == 1
       ? _map(await Store.call('aiDetail', {'id': ids.first}))
@@ -700,13 +791,15 @@ class _AiDetailState extends State<_AiDetail> {
   Future<void> manage(String action) async {
     final data = _map(await Store.call('aiSettings'));
     if (!mounted) return;
+    if (action == 'compare') {
+      await pushLibraryPage<void>(context, _QuotePage(store, ids: ids));
+      return;
+    }
     final explanation = switch (action) {
       'high' =>
         '使用 ${data['provider']} · ${data['model']}，发送所选作品的压缩画面，最多 48 帧，每批最多 6 帧。单批预估 ${data['provider'] == 'DeepSeek' ? '¥' : 'USD '}${_price(data['reserve'])}，多批分别计费。只发送获准作品。',
-      'adult' => '仅限已知全部人物为成年人的作品。切换范围会清除这些作品的机器标签，之后需手动重新分析。',
+      'adult' => '仅限已知全部人物为成年人的作品。普通识别与成人复核分开，取消不会删除普通标注。',
       'ignore' => '停止所选任务，清除机器结果，保留人工标记和原件。',
-      'compare' =>
-        '将同一组选中作品的首张图片或视频首帧发送给 OpenAI 和 DeepSeek，各请求一次并分别计费。仅选获准画面。不修改作品标签。',
       _ =>
         '使用 ${data["provider"]} · ${data["model"]} 发送所选作品压缩画面，可能重复计费。请先核对未知账单，仅选获准内容。',
     };
@@ -743,14 +836,89 @@ class _AiDetailState extends State<_AiDetail> {
 
   Future<void> correct(String label, int value) async {
     final name = await askText(context, store, label, '单个标签名');
-    if (name != null) await run('manual', {'key': name, 'value': value});
+    if (name != null && mounted) await vote(name.trim(), value);
+  }
+
+  Future<void> vote(String tag, int value) async {
+    if (tag.isEmpty) return;
+    final local = _map(await Store.call('local23'));
+    if (!mounted) return;
+    final mode = value == 0
+        ? 'one'
+        : await modal<String>(
+            context,
+            store: store,
+            title: '${value == 1 ? "符合" : "不符合"} · $tag',
+            content: const Text('只修改作品不会训练。验证仅记录预测后的独立判断，不作为示例。'),
+            actions: [
+              dialogAction(context, '取消'),
+              dialogAction(context, '只改本条', 'one'),
+              if (ids.length == 1 && local['learn'] == true)
+                dialogAction(context, '验证', 'verify'),
+              if(local['learn']==true)dialogAction(context,'也用于学习','teach'),
+            ],
+          );
+    if (mode != null && mounted)
+      await run('manual', {
+        'key': tag,
+        'value': value,
+        'teach': mode != 'one',
+        'verify': mode == 'verify',
+      });
+  }
+
+  Future<void> similar(String focus) async {
+    final list = (await Store.call('similar23', {
+      'id': ids.first,
+      'focus': focus,
+    }) as List).cast<int>();
+    if (!mounted) return;
+    if (list.isEmpty) {
+      await _report(context, store, '还没有足够相似的本地画面。请先分析不同作品。');
+      return;
+    }
+    await pushLibraryPage<void>(
+      context,
+      _sheetPage('$focus · 相似作品', [
+        for (final id in list)
+          LibraryRow(
+            leading: _portrait(id),
+            title: const Text('查看相似作品'),
+            subtitle: Text('$focus · 本机画面与标签匹配'),
+            onTap: () => pushLibraryPage<void>(
+              context,
+              LocalWorkPage(store: store, work: {'id': id}),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Future<void> recalc() async {
+    final local = _map(await Store.call('local23'));
+    final args = {'ids': ids, 'revision': local['revision']};
+    final msg = await Store.call('recalc23', args) as String;
+    if (!mounted) return;
+    if (!msg.startsWith('预览')) {
+      await _report(context, store, msg);
+      return;
+    }
+    if (await _confirmCopy(context, store, '本机重算 · 不上传', msg, '应用') &&
+        mounted) {
+      final result =
+          await Store.call('recalc23', {...args, 'apply': true}) as String;
+      if (mounted) {
+        reload();
+        await _report(context, store, result);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext c) => LibraryPage(
     children: [
       Header(
-        '画面与标签',
+        '标签与纠正',
         back: true,
         actions: [
           prism.TextButton(
@@ -771,9 +939,7 @@ class _AiDetailState extends State<_AiDetail> {
                   calls = Store.rowList(data['calls']);
               final grouped = <String, List<RowData>>{};
               for (final h in hits) {
-                (grouped['${h["item"]}:${h["atMs"]}:${h["frame"]}'] ??= []).add(
-                  h,
-                );
+                (grouped[label(h, 'tag')] ??= []).add(h);
               }
               final frames = grouped.values.toList();
               return ListView.builder(
@@ -797,9 +963,95 @@ class _AiDetailState extends State<_AiDetail> {
                                 )
                               : '已选 ${ids.length} 件',
                         ),
+                        _strip231([
+  _jump('编辑标签',()async{await _edit231(c,store,ids);if(mounted)reload();}),
+  _jump('本机分析',()=>pushLibraryPage<void>(c,_Plan231(store,ids:ids))),
+  if(ids.length==1)_jump('原回答和判定',()=>pushLibraryPage<void>(c,_Replies231(store,ids.first))),
+  _jump('高级验证',()async{if(await _confirmCopy(c,store,'仅作独立验证？','保留原标注，验证集不参与学习。','加入验证')&&mounted){final msg=await _ai('enroll',{'ids':ids,'value':true});if(c.mounted&&msg=='已加入')await pushLibraryPage<void>(c,_Training23(store));}}),
+  if(ids.length==1)_jump('私密分级',()async{
+    final marked=hits.any((r)=>r['tag']=='限制展示'&&r['manual']==1);
+    if(await _confirmCopy(c,store,marked?'解除私密分级？':'标记 限制展示 私密作品？','仅手动分级，不证明年龄。需要先开启媒体库锁；标记后不参与云端分析、普通推荐和学习。',marked?'解除':'标记')&&mounted)await run('manual',{'key':'限制展示','value':marked?0:1});
+  }),
+]),
+for (final issue in Store.rowList(data['issues'])) ...[
+                          LibraryRow(
+                            title: Text(
+                              '${issue["stage"]} · ${issue["reason"]}',
+                            ),
+                            subtitle: Text(
+                              '#${issue["task"]} · ${issue["provider"]} · ${issue["model"]} · ${issue["code"]}\n${DateTime.fromMillisecondsSinceEpoch(number(issue, "stamp"))} · 已保留 ${issue["finished"]} 项 · ${issue["billing"]}\n${issue["scope"]} · ${issue["advice"]}',
+                            ),
+                          ),
+                          if (![
+                                '已取消',
+                                '模型拒绝',
+                                '请求结果未知，请核账后手动重试',
+                                '分析中',
+                                '待分析',
+                                '提取中',
+                              ].contains(state['status']) &&
+                              issue['billing'] != '待核账' && issue['scope'] != '不自动重发' && !const ['响应格式不符','输出截断','信息不足'].contains(state['status']))
+                            _jump('重试未完成部分', () async {
+                              if (await _confirmCopy(
+                                    c,
+                                    store,
+                                    '重试剩余任务？',
+                                    '已成功的批次会复用，其余请求可能计费。请确认仍使用原服务商和模型。',
+                                    '继续',
+                                  ) &&
+                                  mounted)
+                                await run('retry');
+                            }),
+                        ],
+                        Wrap(
+                          spacing: 6,
+                          children: [
+                            _jump('我的审美', () async {
+                              await pushLibraryPage<void>(c, _Learning(store));
+                              if (mounted) reload();
+                            }),
+                            _jump('本机重算', recalc),
+                            if (ids.length == 1)
+                              for (final focus in ['综合', '动作', '穿搭'])
+                                _jump('相似 · $focus', () => similar(focus)),
+                          ],
+                        ),
+                        for (final tag in _strings(data['visible']))
+                          LibraryRow(
+                            title: Text(tag),
+                            subtitle: Text(
+                              hits.any(
+                                    (h) => h['tag'] == tag && h['manual'] == 1,
+                                  )
+                                  ? '我的标记'
+                                  : hits.any(
+                                      (h) =>
+                                          h['tag'] == tag &&
+                                          h['frame'] == 'work:personal',
+                                    )
+                                  ? '本地自动 · 可撤销'
+                                  : '画面确认',
+                            ),
+                            trailing: Wrap(
+                              children: [
+                                _jump('符合', () => vote(tag, 1)),
+                                _jump('不符', () => vote(tag, -1)),
+                              ],
+                            ),
+                            onTap: () => _results(c, store, {
+                              'all': [tag],
+                              'name': tag,
+                            }),
+                          ),
                         if (state.isNotEmpty)
                           LibraryRow(
-                            title: Text(label(state, 'summary', '暂无描述')),
+                            title: Text(label(state, 'summary', switch (state['status']) {
+                              '响应格式不符' => '本次回包无法解析，未保存描述。请核对用量，不会自动重发。',
+                              '信息不足' => '没有可确认的画面依据，未自动重试。',
+                              '输出截断' => '服务输出未完成，已停止重发。',
+                              '完成' => '已完成，未附文字描述',
+                              _ => label(state, 'status', '尚未分析'),
+                            })),
                             subtitle: Text(
                               '${state["provider"]} · ${state["target"]} · ${number(state, "adult") >= 2 ? "已确认成年" : "普通范围"}',
                             ),
@@ -843,10 +1095,10 @@ class _AiDetailState extends State<_AiDetail> {
                                 onPressed: () => manage('redo'),
                                 child: const Text('分析或重新分析'),
                               ),
-                              if (ids.length <= 6)
+                              if (ids.length <= 30)
                                 prism.TextButton(
                                   onPressed: () => manage('compare'),
-                                  child: const Text('双模型对比'),
+                                  child: const Text('比较两个模型'),
                                 ),
                             ],
                           ),
@@ -858,13 +1110,7 @@ class _AiDetailState extends State<_AiDetail> {
                               _jump('高精度复核', () => manage('high')),
                             ],
                           ),
-                          ..._evidence(
-                            c,
-                            store,
-                            _map(data['review']),
-                            (tag, value) =>
-                                run('manual', {'key': tag, 'value': value}),
-                          ),
+                          ..._evidence(c, store, _map(data['review']), vote),
                         ],
                         if (calls.isNotEmpty)
                           LibraryRow(
@@ -879,28 +1125,7 @@ class _AiDetailState extends State<_AiDetail> {
                                   .join('\n'),
                             ),
                           ),
-                        if (hits.isNotEmpty) ...[
-                          _section('作品标签 · 点击反查'),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final tag
-                                  in hits
-                                      .where((h) => number(h, 'manual') >= 0)
-                                      .map((h) => label(h, 'tag'))
-                                      .toSet())
-                                prism.Chip(
-                                  label: tag,
-                                  onPressed: () => _results(c, store, {
-                                    'all': [tag],
-                                    'name': tag,
-                                  }),
-                                ),
-                            ],
-                          ),
-                          _section('画面依据'),
-                        ],
+                        if (hits.isNotEmpty) ...[_section('画面依据')],
                       ],
                     );
                   final rows = frames[i - 1],
@@ -914,49 +1139,65 @@ class _AiDetailState extends State<_AiDetail> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (!unanchored)
-                            GestureDetector(
-                              onTap: () => _playHit(c, store, h),
-                              child: SizedBox(
-                                height: 180,
-                                width: double.infinity,
-                                child: _frame(h),
-                              ),
-                            ),
                           LibraryRow(
-                            title: Text(
-                              manual
-                                  ? '手动标记'
-                                  : unanchored
-                                  ? '作品级 · 无定位'
-                                  : label(h, 'frame').startsWith('seq:')
-                                  ? '序列依据 · ${_point(h)}'
-                                  : _point(h),
+                            title: Text('${h["tag"]} · ${rows.length} 条依据'),
+                            onTap: () => setState(() {
+                              if (!expanded.add(h['tag'] as String))
+                                expanded.remove(h['tag']);
+                            }),
+                            trailing: Text(
+                              expanded.contains(h['tag']) ? '收起' : '展开',
                             ),
                             subtitle: Text(
-                              rows
-                                  .map(
-                                    (r) =>
-                                        '${r["manual"] == -1 ? "排除 · " : ""}${r["tag"]}  ${r["basis"]}',
-                                  )
-                                  .join('\n'),
+                              unanchored
+                                  ? label(h, 'basis')
+                                  : label(h, 'frame').startsWith('seq:')
+                                  ? '序列 · 仅作品级'
+                                  : '按素材与帧定位',
                             ),
                           ),
-                          if (!unanchored)
-                            Wrap(
-                              children: [
-                                prism.TextButton(
-                                  onPressed: () => _playHit(c, store, h),
-                                  child: const Text('查看此处'),
+                          if (expanded.contains(h['tag'])) ...[
+                            if (!unanchored)
+                              Text(
+                                rows
+                                    .map((r) => label(r, 'basis'))
+                                    .toSet()
+                                    .join('\n'),
+                              ),
+                            for (final r in rows)
+                              LibraryRow(
+                                leading:
+                                    number(r, 'manual') == 0 &&
+                                        !label(r, 'frame').startsWith('work:')
+                                    ? SizedBox.square(
+                                        dimension: 54,
+                                        child: _frame(r),
+                                      )
+                                    : null,
+                                title: Text(
+                                  number(r, 'manual') < 0
+                                      ? '已排除'
+                                      : number(r, 'manual') > 0
+                                      ? '我的标记'
+                                      : label(r, 'frame').startsWith('work:')
+                                      ? (label(r,'frame')=='work:title'?'作者标题提及 · 非画面证据':'本机建议')
+                                      : _point(r),
                                 ),
-                                if (number(h, 'atMs') >= 0)
-                                  prism.TextButton(
-                                    onPressed: () =>
-                                        _playHit(c, store, h, start: true),
-                                    child: const Text('从头播放'),
-                                  ),
-                              ],
-                            ),
+
+                                onTap:
+                                    number(r, 'manual') != 0 ||
+                                        label(r, 'frame').startsWith('work:')
+                                    ? null
+                                    : () => _playHit(c, store, r),
+                                trailing: number(r, 'atMs') < 0
+                                    ? null
+                                    : _jump(
+                                        '从头',
+                                        () =>
+                                            _playHit(c, store, r, start: true),
+                                      ),
+                              ),
+                          ],
                         ],
                       ),
                     ),

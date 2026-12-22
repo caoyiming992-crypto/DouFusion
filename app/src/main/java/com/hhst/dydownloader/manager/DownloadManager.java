@@ -47,7 +47,7 @@ import okhttp3.OkHttpClient;
 
 public class DownloadManager {
   private static final String TAG = "DownloadManager";
-  private static DownloadManager instance;
+  private static volatile DownloadManager instance;
   private final Context context;
   private final AppDatabase database;
   private final OkHttpClient httpClient;
@@ -127,6 +127,12 @@ public class DownloadManager {
       throw new IllegalStateException("DownloadManager not initialized");
     }
     return instance;
+  }
+
+  /** Let media analysis yield before the asynchronous DOWNLOADING write reaches Room. */
+  public static boolean transferring() {
+    var owner = instance;
+    return owner != null && owner.activeDownload != null;
   }
 
   public static synchronized void cancelNetwork() {
@@ -1193,11 +1199,26 @@ public class DownloadManager {
             progress.accept(p);
           }
 
+          private String reservation = "";
+          private boolean mismatch;
+
+          @Override public void onFreshRequest(String path) {
+            reservation = PublicationFormat.hint(path, type == HttpDownloader.ExpectedContent.IMAGE);
+            if (!reservation.isEmpty()) reserve(reservation);
+          }
+
           @Override public void onSignature(byte[] prefix) {
             String mime = type == HttpDownloader.ExpectedContent.IMAGE
                 ? HttpDownloader.imageMime(prefix)
                 : quickTime(prefix) ? "video/quicktime" : "video/mp4";
-            if (mime.isEmpty()) return;
+            if (reservation.isEmpty()) {
+              if (!mime.isEmpty()) reserve(mime);
+            } else {
+              mismatch = !mime.equals(reservation);
+            }
+          }
+
+          private void reserve(String mime) {
             copies.start(file, () -> {
               DownloadQueue.requireActive(task);
               var draft = downloadStorage.reserve(relative, PublicationFormat.filename(filename, mime), mime,
@@ -1211,6 +1232,8 @@ public class DownloadManager {
           }
 
           @Override public void onStaged(File staged) {
+            // A misleading extension leaves the draft empty. publish() closes it and uses the checked MIME.
+            if (mismatch) return;
             copies.fill(staged, row -> row.copy(staged, () -> DownloadQueue.requireActive(task)));
           }
         }, type);

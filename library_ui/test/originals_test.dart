@@ -60,7 +60,9 @@ void main() {
       await tester.tap(find.text('第 1 项 · 动态原件'));
       await tester.pumpAndSettle();
       expect(preview, 3);
-      await tester.tap(find.textContaining('点此重新关联'));
+      await tester.ensureVisible(find.textContaining('点此重新关联'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('点此重新关联').hitTestable());
       await tester.pumpAndSettle();
       expect(picked, isNull);
       expect(find.textContaining('不受相册密码保护'), findsOneWidget);

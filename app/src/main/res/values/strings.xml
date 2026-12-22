@@ -120,4 +120,5 @@
     <string name="library_preview_loading">Loading video…</string>
     <string name="library_preview_missing">The local video file is missing or unreadable</string>
     <string name="library_preview_decode_error">This video could not be decoded or uses an unsupported format</string>
+    <string name="preview_correct">Tags and corrections</string>
 </resources>

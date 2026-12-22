@@ -237,6 +237,7 @@ public class HttpDownloader {
     }
     tmpFile.delete();
     metadata.delete();
+    if (callback != null) callback.onFreshRequest(request.url().encodedPath());
     var initialCall = registerCall(request);
     transferObserver.accept(Stage.REQUEST_STARTED);
     long length;
@@ -455,7 +456,10 @@ public class HttpDownloader {
       long bodyStart = System.nanoTime();
       long videoCheck = gate;
       long nextReport = lastProgress < 0 ? 0 : System.nanoTime() + 100_000_000L;
-      byte[] buffer = new byte[IO_BUFFER_SIZE];
+      // Fewer file writes on long transfers. Preserve one-byte overflow detection on tiny bodies.
+      long left = total - received;
+      int block = left >= 4L * 1024 * 1024 ? 128 * 1024 : IO_BUFFER_SIZE;
+      byte[] buffer = new byte[left >= 0 && left < block ? (int) left + 1 : block];
       for (int count; (count = readBlock(input, output, buffer, checks, total - received)) != 0; ) {
         if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
         output.write(buffer, 0, count);
@@ -639,6 +643,7 @@ public class HttpDownloader {
 
   public interface ProgressCallback {
     void onProgress(int progress, long downloaded, long total);
+    default void onFreshRequest(String path) {}
     default void onSignature(byte[] prefix) {}
     default void onStaged(File file) {}
   }

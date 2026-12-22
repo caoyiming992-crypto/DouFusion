@@ -120,20 +120,24 @@ final class Blind {
     if(index.value("SELECT count(*) FROM ai_hit WHERE work=? AND tag='限制展示' AND manual=1",work)>0)
       throw new AiLibrary.Halt("已排除私人分级作品");
     var result=(ObjectNode)json.readTree((String)row.get("results"));
+    var sample=json.createObjectNode();
     long epoch=ai.prefs.getLong("epoch",0);
     class Comparison {
       final ArrayNode frames=json.createArrayNode();
       final List<String> images=new ArrayList<>();
       int count,bytes;
       void add(com.hhst.dydownloader.db.ResourceEntity r,int slot,long ms,String track,byte[] jpeg)throws IOException{
-        if(!images.isEmpty()&&(images.size()>=ai.book().profile.get("maxImagesPerBatch").asInt()||bytes+jpeg.length>5*1024*1024||!track.equals(frames.get(0).path("track").asText())))flush();
+        int length=4*((jpeg.length+2)/3);
+        if(Quote23.split(images.size(),bytes+length,frames.path(0).path("track").asText(),track))flush();
+        Local23.sample(sample,jpeg);
         frames.addObject().put("id","f"+(++count)).put("item",r.id).put("slot",slot).put("timeMs",ms).put("track",track);
-        images.add(Base64.getEncoder().encodeToString(jpeg));bytes+=jpeg.length;
+        images.add(Base64.getEncoder().encodeToString(jpeg));bytes+=length;
       }
       void flush()throws IOException{
         if(images.isEmpty())return;
         for(var target:targets){
           guard.check();
+          target.compareWork=work;
           var entry=(ObjectNode)result.get(target.version());
           if(entry==null)throw new AiLibrary.Halt("配置已修改");
           long start=System.nanoTime();
@@ -145,6 +149,7 @@ final class Blind {
             if(out.has("partial"))entry.put("partial",true);
             for(var name:out.path("raw"))entry.withArray("raw").add(name);
             for(var h:out.path("hits")){
+              entry.withArray("hits").add(h);
               String tag=h.get("tag").asText();
               if(!h.path("candidate").asBoolean())entry.withArray("auto").add(tag);
               entry.withArray("points").addObject().put("tag",tag).put("slot",h.path("slot").asInt()).put("ms",h.path("timeMs").asLong());
@@ -168,10 +173,24 @@ final class Blind {
       comp.flush();
       for(var target:targets){
         var entry=(ObjectNode)result.get(target.version());
+        entry.set("palette",sample.path("palette"));
+        var local=new Local23(ai).suggest(work,Local23.vector(entry),false,true);
+        entry.remove("palette");
+        var combined=new LinkedHashSet<String>();
+        for(var hit:entry.path("hits"))combined.add(hit.path("tag").asText());
+        for(var s:local){
+          if((boolean)s.get("eligible"))combined.add((String)s.get("tag"));
+          if((double)s.get("score")<-.3)combined.remove((String)s.get("tag"));
+        }
+        entry.set("personal",json.valueToTree(combined));
         entry.put("status",entry.path("partial").asBoolean()?"partial":"ok");
       }
     }finally{
-      index.db.runInTransaction(()->index.write("UPDATE ai_trial SET results=? WHERE work=? AND labels=?",result.toString(),work,row.get("labels")));
+      if(row.get("trial")!=null){
+        var body=json.createObjectNode();body.set("results",result);body.set("gold",json.valueToTree(row.get("gold")));
+        row.put("data",body);
+        index.db.runInTransaction(()->index.write("INSERT OR REPLACE INTO df_compare VALUES(?,?,?,?)",work,row.get("trial"),System.currentTimeMillis(),body.toString()));
+      }else index.db.runInTransaction(()->index.write("UPDATE ai_trial SET results=? WHERE work=? AND labels=?",result.toString(),work,row.get("labels")));
     }
   }
   static Set<String> mask(JsonNode tags,JsonNode unknown,Set<String> scope){

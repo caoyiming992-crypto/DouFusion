@@ -30,6 +30,13 @@ class LibraryPage extends StatelessWidget {
   );
 }
 
+class RowSpacing extends InheritedWidget {
+  const RowSpacing({super.key, required this.extra, required super.child});
+  final double extra;
+  @override
+  bool updateShouldNotify(RowSpacing oldWidget) => oldWidget.extra != extra;
+}
+
 class LibraryRow extends StatelessWidget {
   const LibraryRow({
     super.key,
@@ -45,11 +52,24 @@ class LibraryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final body = prism.ListRow(
-      leading: leading,
-      title: title,
-      subtitle: subtitle,
-      trailing: trailing,
+    final inset =
+        context.dependOnInheritedWidgetOfExactType<RowSpacing>()?.extra ?? 0;
+    final body = Padding(
+      padding: EdgeInsets.symmetric(vertical: inset),
+      child: prism.ListRow(
+        leading: leading,
+        title: DefaultTextStyle.merge(
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+          child: title,
+        ),
+        subtitle: subtitle == null
+            ? null
+            : DefaultTextStyle.merge(
+                style: const TextStyle(fontSize: 12),
+                child: subtitle!,
+              ),
+        trailing: trailing,
+      ),
     );
     return onTap == null
         ? body
@@ -74,8 +94,8 @@ class LibraryClip extends StatelessWidget {
 }
 
 class LibraryAvatar extends StatelessWidget {
-  const LibraryAvatar({super.key, this.url,this.size=50});
- final double size;
+  const LibraryAvatar({super.key, this.url, this.size = 50});
+  final double size;
   final Uri? url;
 
   @override
@@ -146,12 +166,16 @@ class _ForegroundAvatars {
   }
 
   Future<Uint8List?> _fetch(Uri url) async {
-    const channel=MethodChannel('doufusion/media-library');
-    try{
-      final local=await channel.invokeMethod<Uint8List>('avatar',{'url':url.toString()});
-      if(local!=null)return local;
-    }on Exception { /* A missing local preview can still be fetched while visible. */ }
-    if(!visible.value)return null;
+    const channel = MethodChannel('doufusion/media-library');
+    try {
+      final local = await channel.invokeMethod<Uint8List>('avatar', {
+        'url': url.toString(),
+      });
+      if (local != null) return local;
+    } on Exception {
+      /* A missing local preview can still be fetched while visible. */
+    }
+    if (!visible.value) return null;
     final client = _client ??= (HttpClient()
       ..connectionTimeout = const Duration(seconds: 8));
     try {
@@ -168,9 +192,16 @@ class _ForegroundAvatars {
           return null;
         data.add(chunk);
       }
-      if(_client!=client||data.isEmpty)return null;
-      final result=data.takeBytes();
-      try{await channel.invokeMethod<void>('avatar',{'url':url.toString(),'bytes':result});}on Exception { /* Best-effort persistence. */ }
+      if (_client != client || data.isEmpty) return null;
+      final result = data.takeBytes();
+      try {
+        await channel.invokeMethod<void>('avatar', {
+          'url': url.toString(),
+          'bytes': result,
+        });
+      } on Exception {
+        /* Best-effort persistence. */
+      }
       return result;
     } on Exception {
       return null;

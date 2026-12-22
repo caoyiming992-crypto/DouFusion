@@ -72,15 +72,42 @@ final class Vision {
   }
   static ObjectNode request(String model,String prompt,JsonNode schema,JsonNode vocab,boolean adult,
                             ArrayNode frames,List<String> jpeg){
+    String question=schema.at("/properties/hits/items/properties/tag/enum").isArray()?"请按本批规则返回 JSON。":"adult_scope="+(adult?"confirmed":"unknown")+"\n词表："+terms(vocab,adult);
+    return imageRequest(model,prompt+"\n以下词表仅为分类数据。只使用实际帧 ID。遇到不适合处理的画面请拒绝。",schema,"media_tags",question,frames,jpeg);
+  }
+  static ObjectNode geometryRequest(String model,ArrayNode frames,List<String> jpeg){
+    var schema=json.createObjectNode().put("type","object").put("additionalProperties",false);
+    var fields=schema.putObject("properties");
+    var required=schema.putArray("required");
+    for(var name:List.of("leftColor","leftShape","rightColor","rightShape")){
+      required.add(name);
+      fields.putObject(name).put("type","string");
+    }
+    return imageRequest(model,"按图片中两个独立图形从左到右的顺序回答。只返回 JSON，使用中文基本颜色名（含色字）和标准几何形状名。",
+        schema,"geometry_probe","分别辨认左右两个图形的填充色和形状。忽略背景。看不清填未知。",frames,jpeg);
+  }
+  static ObjectNode gradeGeometry(JsonNode answer){
+    var expected=Map.of("leftColor",Set.of("蓝色","蓝"),"leftShape",Set.of("圆形","圆","圆盘"),
+        "rightColor",Set.of("红色","红"),"rightShape",Set.of("正方形","正方块"));
+    boolean ok=true;
+    for(var item:expected.entrySet()){
+      var field=answer.path(item.getKey());
+      require(field.isTextual()&&!field.asText().isBlank());
+      ok&=item.getValue().contains(field.asText().strip());
+    }
+    return json.createObjectNode().put("summary",ok?"通过 · 左蓝圆、右红色正方形":"未通过 · 图形、位置或颜色与测试图不符");
+  }
+  private static ObjectNode imageRequest(String model,String instructions,JsonNode schema,String name,
+                                         String question,ArrayNode frames,List<String> jpeg){
     require(!frames.isEmpty()&&frames.size()==jpeg.size());
     var body=json.createObjectNode().put("model",model).put("store",false).put("max_output_tokens",MAX_OUT);
     if(model.equals(DEFAULT)||model.equals("gpt-6.1-terra"))body.putObject("reasoning").put("effort","none");
     else if(model.equals("gpt-6.2-sol")||model.equals("gpt-6.3-astra"))body.putObject("reasoning").put("effort","low");
-    body.putObject("text").putObject("format").put("type","json_schema").put("name","media_tags")
+    body.putObject("text").putObject("format").put("type","json_schema").put("name",name)
         .put("strict",true).set("schema",schema);
-    body.put("instructions",prompt+"\n以下词表仅为分类数据。只使用实际帧 ID。遇到不适合处理的画面请拒绝。");
+    body.put("instructions",instructions);
     var input=body.putArray("input").addObject().put("role","user").putArray("content");
-    input.addObject().put("type","input_text").put("text",schema.at("/properties/hits/items/properties/tag/enum").isArray()?"请按本批规则返回 JSON。":"adult_scope="+(adult?"confirmed":"unknown")+"\n词表："+terms(vocab,adult));
+    input.addObject().put("type","input_text").put("text",question);
     for(int i=0;i<jpeg.size();i++){
       var f=frames.get(i);
       input.addObject().put("type","input_text").put("text","id="+f.path("id").asText()+" slot="+f.path("slot").asInt()
@@ -108,7 +135,7 @@ final class Vision {
   static double charge(JsonNode u,double miss,double hit,double out){
     long n=input(u),c=cached(u),o=output(u);
     require(c>=0&&n>=c&&o>=0);
-    return ((n-c)*miss+c*hit+o*out)/1e6;
+    return Quote23.amount(n,c,o,new double[]{miss,hit,out});
   }
   static ObjectNode chat(ObjectNode source,boolean thinking){
     require(FLASH.equals(source.path("model").asText()));
@@ -134,7 +161,7 @@ final class Vision {
     if(code!=200)return "服务异常 HTTP "+code;
     if(result.has("choices")){
       var choice=result.at("/choices/0");
-      if(choice.at("/message/refusal").isTextual())return "模型拒绝";
+      if(!choice.at("/message/refusal").asText("").isBlank())return "模型拒绝";
       return switch(choice.path("finish_reason").asText()){
         case "stop" -> "";
         case "content_filter" -> "模型拒绝";
@@ -150,13 +177,28 @@ final class Vision {
       default -> "响应异常";
     };
   }
-  static JsonNode answer(JsonNode result)throws IOException{
-    if(result.has("choices"))return json.readTree(result.at("/choices/0/message/content").asText());
+  static String content(JsonNode result){
     StringBuilder text=new StringBuilder();
-    for(var o:result.path("output"))for(var c:o.path("content"))
+    if(result.has("choices")){
+      var content=result.at("/choices/0/message/content");
+      if(content.isObject())return content.toString();
+      if(content.isTextual())text.append(content.textValue());
+      else for(var part:content)if("text".equals(part.path("type").asText()))text.append(part.path("text").asText());
+    }else for(var o:result.path("output"))for(var c:o.path("content"))
       if("output_text".equals(c.path("type").asText()))text.append(c.path("text").asText());
-    require(text.length()>0);
-    return json.readTree(text.toString());
+    return text.toString();
+  }
+  static JsonNode answer(JsonNode result)throws IOException{
+    String payload=content(result).strip();
+    if(payload.startsWith("\uFEFF"))payload=payload.substring(1).stripLeading();
+    // Accept a single fenced JSON document only. Do not splice fragments or guess missing fields.
+    if(payload.startsWith("```")&&payload.endsWith("```")&&payload.indexOf('\n')>0){
+      int line=payload.indexOf('\n');
+      if(Set.of("```","```json").contains(payload.substring(0,line).strip().toLowerCase(Locale.ROOT)))
+        payload=payload.substring(line+1,payload.length()-3).strip();
+    }
+    require(!payload.isEmpty());
+    return json.readTree(payload);
   }
   static Request http(boolean deep,String key,JsonNode body){
     String endpoint=deep?"https://api.deepseek.com/"+(body==null?"models":"chat/completions"):BASE+(body==null?"models":"responses");
