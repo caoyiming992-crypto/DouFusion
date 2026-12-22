@@ -277,7 +277,11 @@ public class DownloadManager {
         publication.rollback();
       } else {
         DownloadQueue.releaseCompleted(task);
+        var previews=new java.util.HashMap<String,File>();
+        publication.details().forEach((ref,asset)->previews.put(ref,asset.staged()));
+        com.hhst.dydownloader.library.PreviewJob.saved(context,previews);
         staging.remove();
+        com.hhst.dydownloader.library.AnalysisJob.afterSave(context);
       }
       if (task.getStatus() != DownloadTask.Status.COMPLETED
           && task.getStatus() != DownloadTask.Status.FAILED) DownloadNotices.remove(context, task);

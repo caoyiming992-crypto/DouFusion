@@ -164,12 +164,13 @@ public class DownloadTransferInstrumentedTest {
   @Test public void savesTwoPhotosMixedAlbumAndVideoThroughTheQueue() throws Exception {
     assumeTrue(NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted("127.0.0.1"));
     boolean benchmark = "true".equals(InstrumentationRegistry.getArguments().getString("dfp_benchmark"));
-    int runs = benchmark ? 6 : 1;
+    boolean focus = benchmark && "mixed".equals(InstrumentationRegistry.getArguments().getString("dfai_focus"));
+    int runs = focus ? 11 : benchmark ? 6 : 1;
     try (var network = new TestServer(null, 120);
          var activity = ActivityScenario.launch(MainActivity.class)) {
       Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
       BridgeSettings.prefs(context).edit().putInt("concurrency", 4).putBoolean("motion_photo", true).apply();
-      List<String> modes = benchmark
+      List<String> modes = focus ? List.of("mixed") : benchmark
           ? List.of("single", "photos", "many", "live", "mixed", "video", "large")
           : List.of("photos", "mixed", "video");
       for (String mode : modes) measure(activity, context, network, mode, mode, runs);
@@ -187,6 +188,7 @@ public class DownloadTransferInstrumentedTest {
       String mode, String label, int runs) throws Exception {
     var samples = new long[runs];
     for (int i = 0; i < runs; i++) samples[i] = runDownload(activity, context, server, mode);
+    if(runs == 11) System.out.println("DFP_FIRST "+label+" "+samples[0]);
     long[] recorded = runs == 1 ? samples : Arrays.copyOfRange(samples, 1, runs);
     Arrays.sort(recorded);
     System.out.println("DFP_TRANSFER " + label + " median_ms=" + recorded[recorded.length / 2]

@@ -1,0 +1,423 @@
+{
+  "base": "AI-03",
+  "categories": {
+    "丝袜": [
+      "黑丝",
+      "白丝",
+      "肉丝",
+      "灰丝",
+      "网袜",
+      "渐变丝袜"
+    ],
+    "袜型": [
+      "连裤袜",
+      "过膝袜",
+      "长筒袜",
+      "短丝袜"
+    ],
+    "上装": [
+      "吊带",
+      "一字肩",
+      "露肩",
+      "露背",
+      "低领",
+      "紧身上衣"
+    ],
+    "下装": [
+      "包臀裙",
+      "百褶裙",
+      "超短裙",
+      "热裤",
+      "瑜伽裤"
+    ],
+    "整体造型": [
+      "OL",
+      "职业装",
+      "旗袍",
+      "泳装",
+      "礼服",
+      "制服",
+      "Cosplay"
+    ],
+    "鞋类": [
+      "高跟鞋",
+      "长靴",
+      "短靴",
+      "尖头鞋"
+    ],
+    "配饰": [
+      "黑框眼镜",
+      "无框眼镜",
+      "项圈",
+      "耳饰",
+      "纹身"
+    ],
+    "气质风格": [
+      "御姐",
+      "冷艳",
+      "甜辣",
+      "清冷",
+      "野性"
+    ],
+    "成熟风格": [
+      "轻熟",
+      "熟系",
+      "港风美人"
+    ],
+    "氛围表达": [],
+    "反差风格": [
+      "清纯反差",
+      "变装反差",
+      "职业装反差",
+      "妆前妆后",
+      "甜酷反差"
+    ],
+    "私人偏好": [
+      "特别喜欢",
+      "收藏级",
+      "反复观看",
+      "个人精选"
+    ]
+  },
+  "aliases": {
+    "肉丝": "肉色丝袜",
+    "Cosplay": "cosplay",
+    "御姐": "御姐风",
+    "化妆前后": "妆前妆后"
+  },
+  "add": [
+    {
+      "tag": "渐变丝袜",
+      "source": "AI-04",
+      "category": "丝袜",
+      "mode": "visual",
+      "include": "同一袜面有连续染色过渡且可见纱质",
+      "exclude": "光影或滤镜造成色差",
+      "minEvidence": 1
+    },
+    {
+      "tag": "长筒袜",
+      "source": "AI-04",
+      "category": "袜型",
+      "mode": "visual",
+      "include": "袜筒明显达小腿上部以上",
+      "exclude": "靴筒或长度不可见",
+      "minEvidence": 1
+    },
+    {
+      "tag": "短丝袜",
+      "source": "AI-04",
+      "category": "袜型",
+      "mode": "visual",
+      "include": "短袜口和薄纱同时可见",
+      "exclude": "棉袜或仅脚踝可见",
+      "minEvidence": 1
+    },
+    {
+      "tag": "吊带",
+      "source": "AI-04",
+      "category": "上装",
+      "mode": "visual",
+      "include": "上装以细肩带连接衣身",
+      "exclude": "包带或背包带",
+      "minEvidence": 1
+    },
+    {
+      "tag": "一字肩",
+      "source": "AI-04",
+      "category": "上装",
+      "mode": "visual",
+      "include": "横向领口同时落于两肩下方",
+      "exclude": "单侧滑落",
+      "minEvidence": 1
+    },
+    {
+      "tag": "露肩",
+      "source": "AI-04",
+      "category": "上装",
+      "mode": "visual",
+      "include": "肩部有明显设计性露出",
+      "exclude": "肤色拼接或裁切",
+      "minEvidence": 1
+    },
+    {
+      "tag": "露背",
+      "source": "AI-04",
+      "category": "上装",
+      "mode": "visual",
+      "include": "衣物后片开放式剪裁清楚",
+      "exclude": "仅露肩颈",
+      "minEvidence": 1
+    },
+    {
+      "tag": "低领",
+      "source": "AI-04",
+      "category": "上装",
+      "mode": "visual",
+      "include": "服装领线明显下移",
+      "exclude": "俯拍透视或领线遮挡",
+      "minEvidence": 1
+    },
+    {
+      "tag": "紧身上衣",
+      "source": "AI-04",
+      "category": "上装",
+      "mode": "visual",
+      "include": "上装剪裁贴合且衣料线条清楚",
+      "exclude": "宽松衣服瞬时拉扯",
+      "minEvidence": 1
+    },
+    {
+      "tag": "包臀裙",
+      "source": "AI-04",
+      "category": "下装",
+      "mode": "visual",
+      "include": "裙装从腰至臀部为贴合剪裁",
+      "exclude": "仅凭站姿或主体身形",
+      "minEvidence": 1
+    },
+    {
+      "tag": "百褶裙",
+      "source": "AI-04",
+      "category": "下装",
+      "mode": "visual",
+      "include": "裙身有成排规则褶线",
+      "exclude": "自然衣褶",
+      "minEvidence": 1
+    },
+    {
+      "tag": "超短裙",
+      "source": "AI-04",
+      "category": "下装",
+      "mode": "visual",
+      "include": "完整裙摆明显高于常规短裙且比例可靠",
+      "exclude": "坐姿或裁切不清",
+      "minEvidence": 1
+    },
+    {
+      "tag": "热裤",
+      "source": "AI-04",
+      "category": "下装",
+      "mode": "visual",
+      "include": "可见短裤裤腿结构与短下摆",
+      "exclude": "裙装或画面截断",
+      "minEvidence": 1
+    },
+    {
+      "tag": "瑜伽裤",
+      "source": "AI-04",
+      "category": "下装",
+      "mode": "visual",
+      "include": "弹力运动裤型与训练细节或语境相符",
+      "exclude": "普通打底裤",
+      "minEvidence": 1
+    },
+    {
+      "tag": "OL",
+      "source": "AI-04",
+      "category": "整体造型",
+      "mode": "visual",
+      "include": "通勤套装与办公室风格配饰共同出现",
+      "exclude": "仅因办公室场景或猜职业",
+      "minEvidence": 1
+    },
+    {
+      "tag": "职业装",
+      "source": "AI-04",
+      "category": "整体造型",
+      "mode": "visual",
+      "include": "正式工作套装剪裁和搭配",
+      "exclude": "只出现工牌",
+      "minEvidence": 1
+    },
+    {
+      "tag": "礼服",
+      "source": "AI-04",
+      "category": "整体造型",
+      "mode": "visual",
+      "include": "正式仪式剪裁与场合或装饰相符",
+      "exclude": "普通裙装",
+      "minEvidence": 1
+    },
+    {
+      "tag": "短靴",
+      "source": "AI-04",
+      "category": "鞋类",
+      "mode": "visual",
+      "include": "鞋帮覆盖踝部、靴筒低于小腿中段",
+      "exclude": "高帮运动鞋",
+      "minEvidence": 1
+    },
+    {
+      "tag": "尖头鞋",
+      "source": "AI-04",
+      "category": "鞋类",
+      "mode": "visual",
+      "include": "完整鞋头明显收尖",
+      "exclude": "透视挤压",
+      "minEvidence": 1
+    },
+    {
+      "tag": "无框眼镜",
+      "source": "AI-04",
+      "category": "配饰",
+      "mode": "visual",
+      "include": "可见镜片连接点与镜腿且无整圈镜框",
+      "exclude": "低清无法辨框",
+      "minEvidence": 1
+    },
+    {
+      "tag": "项圈",
+      "source": "AI-04",
+      "category": "配饰",
+      "mode": "visual",
+      "include": "贴颈环状饰品可辨",
+      "exclude": "衣领或普通长项链",
+      "minEvidence": 1
+    },
+    {
+      "tag": "耳饰",
+      "source": "AI-04",
+      "category": "配饰",
+      "mode": "visual",
+      "include": "耳部饰物可见",
+      "exclude": "耳机或高光",
+      "minEvidence": 1
+    },
+    {
+      "tag": "冷艳",
+      "source": "AI-04",
+      "category": "气质风格",
+      "mode": "style",
+      "include": "冷调妆造与利落表现共同出现",
+      "exclude": "只有冷滤镜",
+      "minEvidence": 1
+    },
+    {
+      "tag": "甜辣",
+      "source": "AI-04",
+      "category": "气质风格",
+      "mode": "style",
+      "include": "甜系细节与鲜明时装造型混合",
+      "exclude": "单一颜色",
+      "minEvidence": 1
+    },
+    {
+      "tag": "清冷",
+      "source": "AI-04",
+      "category": "气质风格",
+      "mode": "style",
+      "include": "低饱和环境和克制表演相符",
+      "exclude": "单一面部表情",
+      "minEvidence": 1
+    },
+    {
+      "tag": "野性",
+      "source": "AI-04",
+      "category": "气质风格",
+      "mode": "style",
+      "include": "粗犷造型与有力度的动作配合",
+      "exclude": "猜测性格",
+      "minEvidence": 1
+    },
+    {
+      "tag": "轻熟",
+      "source": "AI-04",
+      "category": "成熟风格",
+      "mode": "style",
+      "include": "简洁精致造型与成熟配色",
+      "exclude": "估算实际年龄",
+      "minEvidence": 1
+    },
+    {
+      "tag": "熟系",
+      "source": "AI-04",
+      "category": "成熟风格",
+      "mode": "style",
+      "include": "沉稳造型与成熟叙事一致",
+      "exclude": "以年龄归类",
+      "minEvidence": 1
+    },
+    {
+      "tag": "港风美人",
+      "source": "AI-04",
+      "category": "成熟风格",
+      "mode": "style",
+      "include": "复古港风发妆、色彩、剪裁至少两项",
+      "exclude": "地域或容貌推断",
+      "minEvidence": 1
+    },
+    {
+      "tag": "清纯反差",
+      "source": "AI-04",
+      "category": "反差风格",
+      "mode": "sequence",
+      "include": "同一主体清新造型与另一种明显不同的造型前后对照",
+      "exclude": "年龄推断或单帧",
+      "minEvidence": 2
+    },
+    {
+      "tag": "变装反差",
+      "source": "AI-04",
+      "category": "反差风格",
+      "mode": "sequence",
+      "include": "同主体换装且前后风格明显相反",
+      "exclude": "只有颜色变化",
+      "minEvidence": 2
+    },
+    {
+      "tag": "职业装反差",
+      "source": "AI-04",
+      "category": "反差风格",
+      "mode": "sequence",
+      "include": "同主体职业装与非职业造型清晰切换",
+      "exclude": "不同人物",
+      "minEvidence": 2
+    },
+    {
+      "tag": "甜酷反差",
+      "source": "AI-04",
+      "category": "反差风格",
+      "mode": "sequence",
+      "include": "同主体甜系与酷系明确切换",
+      "exclude": "单帧混搭",
+      "minEvidence": 2
+    },
+    {
+      "tag": "特别喜欢",
+      "source": "AI-04",
+      "category": "私人偏好",
+      "mode": "manual",
+      "include": "手动标记作品特别喜欢",
+      "exclude": "不能沿用博主分组同名状态",
+      "minEvidence": 0
+    },
+    {
+      "tag": "收藏级",
+      "source": "AI-04",
+      "category": "私人偏好",
+      "mode": "manual",
+      "include": "用户明确标记",
+      "exclude": "不能用收藏数推断",
+      "minEvidence": 0
+    },
+    {
+      "tag": "个人精选",
+      "source": "AI-04",
+      "category": "私人偏好",
+      "mode": "manual",
+      "include": "用户手选作品",
+      "exclude": "不根据推荐分自动写入",
+      "minEvidence": 0
+    },
+    {
+      "tag": "反复观看",
+      "source": "AI-04",
+      "category": "私人偏好",
+      "mode": "behavior",
+      "include": "不同有效播放会话达到三次",
+      "exclude": "无记录、自动播放、预览和循环",
+      "minEvidence": 0
+    }
+  ]
+}

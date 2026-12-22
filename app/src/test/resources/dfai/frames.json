@@ -1,0 +1,20 @@
+{
+  "adult_scope": "unknown",
+  "frames": [
+    {
+      "id": "f1",
+      "slot": 0,
+      "timeMs": 2000
+    },
+    {
+      "id": "f2",
+      "slot": 0,
+      "timeMs": 24000
+    },
+    {
+      "id": "f3",
+      "slot": 0,
+      "timeMs": 28000
+    }
+  ]
+}

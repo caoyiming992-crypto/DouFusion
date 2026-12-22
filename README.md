@@ -1,12 +1,18 @@
-# DouFusion Personal Edition 2.0.1
+# DouFusion Personal Edition 2.2.1
 
-[下载签名 APK](https://github.com/caoyiming992-crypto/DouFusion/releases/latest) · [构建与兼容](BUILD-媒体库.md) · [English](README.en.md)
+[已发布版本](https://github.com/caoyiming992-crypto/DouFusion/releases/latest) · [构建与兼容](BUILD-媒体库.md) · [English](README.en.md)
 
 DouFusion 是 Android 本地媒体库。支持按博主、作品类型和收藏夹浏览视频、图片、混合图集与实况照片。独立应用采用 Flutter 和 Prism UI，下载、文件校验、Room 数据库及可选的 LSPosed 接入由原生 Android 模块提供。
 
 仅保存本人拥有或获准保存的内容。应用内保留的原件副本独立于系统相册，移入私密相册不会同时加密应用内的副本。只删记录会保留原件，卸载或清除数据会移除应用私有副本。
 
-## 2.0.1 更新
+## 2.2.1 更新
+
+多标签分组、匹配画面定位和本地作品回顾。详见[更新日志](CHANGELOG.md)。
+
+可选的云端分析默认关闭。开启后会将授权画面的压缩图发送给所选服务，可能产生费用。请只处理获准的内容。原图与预览分别管理，移走原图后应用中仍可能保留预览。升级使用相同签名，Room 15 数据不能直接降级。
+
+## 历史版本 2.0.1
 
 - **保存与恢复**。下载时同步检查媒体结构，减少重复读盘。实况保留静态原图和动态原件，封装文件单独生成。相册写入、原件保留、入库与中断恢复分别记录，失败后重试能复用身份和内容都匹配的文件。
 - **评论区**。优先处理 40.6.0 的图片长按、全屏切换、菜单复用和多图选择。再次确认当前评论和图片，避免错存上一条。
@@ -18,7 +24,7 @@ DouFusion 是 Android 本地媒体库。支持按博主、作品类型和收藏�
 
 ## 运行条件
 
-Android 安装包，应用包名 `org.doufusion.personal`，versionCode `24`。最低安装系统为 Android 14（API 34）。支持列表按版本和版本码精确配对。41.6.0 为试验适配，尚未在该宿主验证分享、长按和评论入口。
+Android 安装包，应用包名 `org.doufusion.personal`，versionCode `27`。最低安装系统为 Android 14（API 34）。支持列表按版本和版本码精确配对。41.6.0 为试验适配，尚未在该宿主验证分享、长按和评论入口。
 
 | 项目 | 固定适配目标 |
 | --- | --- |
@@ -31,7 +37,7 @@ Android 安装包，应用包名 `org.doufusion.personal`，versionCode `24`。�
 
 ## 安装和启用
 
-1. 安装 `DouFusion-Personal-Edition-2.0.1-ARM64.apk` 并打开。可以用原签名覆盖旧版。首页「解析链接」可进入独立链接解析。
+1. 安装对应版本的 ARM64 APK 并打开。可以用原签名覆盖旧版。首页「解析链接」可进入独立链接解析。
 2. 进入**设置 → 下载与抖音接入设置 → 授权当前安装的抖音**。先核对当前是可信来源的指定版本，再确认弹窗中的版本和签名摘要。这是跨应用接入的一次性设置。
 3. 在 LSPosed 管理器中启用 **DouFusion Personal Edition**，只勾选正式版 **抖音**（`com.ss.android.ugc.aweme`）。强制停止抖音后重新打开。
 4. 选用自己拥有或获准保存的作品。分享面板中点 **DouFusion 保存**，视频长按菜单中点 **DouFusion 无水印保存**。只有明确点击模块的保存入口才会提交下载。授权完成后可直接从桌面打开抖音。升级本模块后请强制停止并重新启动抖音一次，让宿主加载新代码。后续用户点击保存会按需启动下载应用的后台组件。

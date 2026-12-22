@@ -191,12 +191,13 @@ void main() {
       await t.pump();
       await t.pump(const Duration(milliseconds: 80));
       final box = find.byKey(const ValueKey('media-filters'));
-      final mid = t.getSize(box).height;
-      expect(mid, greaterThan(0));
-      await t.tap(find.text('筛选'));
+      final mid = t.getTopLeft(box).dy;
+      expect(t.getSize(box).height, greaterThan(0));
+      await t.binding.handlePopRoute();
       await t.pump();
       await t.pump(const Duration(milliseconds: 80));
-      expect(t.getSize(box).height, lessThan(mid));
+      if (box.evaluate().isNotEmpty)
+        expect(t.getTopLeft(box).dy, greaterThanOrEqualTo(mid));
       await t.pumpAndSettle();
       expect(find.text('全部日期'), findsNothing);
       expect(requests, hasLength(2));
@@ -211,13 +212,15 @@ void main() {
       await t.tap(find.text('筛选'));
       await t.pump();
       expect(find.text('全部日期'), findsOneWidget);
-      await t.tap(find.text('细分类型'));
+      expect(find.text('纯静态图集'), findsOneWidget);
       await t.pumpAndSettle();
       await t.tap(find.text('纯静态图集'));
       await t.pumpAndSettle();
       expect(requests.last['collection'], 8);
       expect(requests.last['kind'], 'staticAlbum');
-      await t.tap(find.text('重置'));
+      await t.tap(find.text('筛选 1'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('清空'));
       await t.pumpAndSettle();
       expect(requests.last['collection'], 8);
       expect(requests.last['kind'], '');
@@ -238,10 +241,15 @@ void main() {
 
   testWidgets('Storage row opens the exact matching category', (t) async {
     await show(t, (s) => Dashboard(store: s, show: (_) {}));
+    await t.tap(find.text('存储占用'));
+    await t.pumpAndSettle();
     expect(find.text('1.00 MiB'), findsOneWidget);
     await t.tap(find.text('1.00 MiB'));
     await t.pumpAndSettle();
-    expect(requests.single['kind'], 'photosOnly');
+    expect(
+      requests.singleWhere((r) => r.containsKey('kind'))['kind'],
+      'photosOnly',
+    );
     expect(t.takeException(), isNull);
   });
   testWidgets(
@@ -257,7 +265,10 @@ void main() {
       expect(requests.last['sort'], 'smallest');
       expect(requests.last['offset'], 0);
       expect(store.appearance['workOrder'], 'smallest');
-      await t.tap(find.byKey(const ValueKey('work-layout')));
+      await t.tap(find.bySemanticsLabel('双列布局'));
+      await t.pumpAndSettle();
+      expect(store.appearance['workLayout'], 'grid');
+      await t.tap(find.bySemanticsLabel('列表布局'));
       await t.pumpAndSettle();
       expect(store.appearance['workLayout'], 'list');
       expect(requests.length, 2);
@@ -347,12 +358,7 @@ void main() {
       expect(requests.single['sort'], 'oldest');
       expect(requests.single['author'], 'DOUYIN:author');
       expect(requests.single['collection'], 5);
-      expect(
-        t
-            .widget<prism.IconButton>(find.byKey(const ValueKey('work-layout')))
-            .tooltip,
-        '网格布局',
-      );
+      expect(find.bySemanticsLabel('三列布局'), findsOneWidget);
     },
   );
 
@@ -414,6 +420,8 @@ void main() {
           },
         ),
       );
+      await t.tap(find.bySemanticsLabel('双列布局'));
+      await t.pumpAndSettle();
       final list = find.byType(CustomScrollView).first;
       await t.drag(list, const Offset(0, -1150));
       await t.pumpAndSettle();

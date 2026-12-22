@@ -12,8 +12,8 @@ android {
         applicationId = "org.doufusion.personal"
         minSdk = 34
         targetSdk = 36
-        versionCode = 24
-        versionName = "2.0.1"
+        versionCode = 27
+        versionName = "2.2.1"
         if (providers.gradleProperty("arm64Only").orNull == "true") {
             ndk.abiFilters += "arm64-v8a"
         }

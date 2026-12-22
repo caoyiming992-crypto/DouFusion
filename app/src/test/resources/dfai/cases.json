@@ -1,0 +1,23 @@
+{
+  "schema":"DouFusion 2.2 synthetic fixtures; labels per frame, work-level exclude, visible items only",
+  "aliases":{"镜框":"眼镜"},
+  "works":[
+    {"id":"A","type":"video","frames":[["眼镜","穿搭"],["穿搭"]],"available":true},
+    {"id":"B","type":"video","frames":[["眼镜"],["穿搭"]],"available":true},
+    {"id":"C","type":"album","frames":[["镜框","穿搭"],["旅行"]],"available":false},
+    {"id":"D","type":"live","frames":[["旅行"],["旅行"]],"available":true},
+    {"id":"E","type":"photo","frames":[],"available":true,"state":"pending"},
+    {"id":"F","type":"video","frames":[["眼镜","穿搭"]],"available":true,"locked":true}
+  ],
+  "queries":[
+    {"all":["眼镜","穿搭"],"expected":["A","B","C"]},
+    {"all":["眼镜","穿搭"],"sameFrame":true,"expected":["A","C"]},
+    {"all":["眼镜","穿搭"],"sameFrame":true,"exclude":["旅行"],"expected":["A"]},
+    {"any":["镜框","旅行"],"expected":["A","B","C","D"]},
+    {"exclude":["穿搭"],"expected":["D","E"]},
+    {"all":["眼镜"],"available":false,"expected":["C"]},
+    {"all":["眼镜"],"type":"video","expected":["A","B"]},
+    {"state":"pending","expected":["E"]},
+    {"all":["舞蹈"],"expected":[]}
+  ]
+}

@@ -640,7 +640,7 @@ public final class ResourceActions {
       return;
     }
 
-    parent.childrenNum = children.size();
+    parent.childrenNum = logicalCount(children);
     if (parent.downloadPath == null
         || parent.downloadPath.isBlank()
         || parent.downloadPath.equals(deletedPath)) {
@@ -840,13 +840,19 @@ public final class ResourceActions {
     }
 
     List<ResourceEntity> children = resourceDao.getByParentId(root.id);
-    int nextChildrenNum = Math.max(1, children.size());
+    int nextChildrenNum = logicalCount(children);
     if (root.childrenNum != nextChildrenNum) {
       root.childrenNum = nextChildrenNum;
       changed = true;
     }
 
-    String preferredPath = preferredTopLevelPath(children);
+    // A live clip is a companion, not a new album cover. Changing a valid
+    // cover path would invalidate the work's saved frame evidence in Room.
+    boolean gallery = "mixed".equals(root.mediaKind) || "live".equals(root.mediaKind)
+        || "album".equals(root.mediaKind) || "image".equals(root.mediaKind);
+    String preferredPath = gallery && children.stream().anyMatch(child ->
+        root.downloadPath != null && root.downloadPath.equals(child.downloadPath))
+        ? root.downloadPath : preferredTopLevelPath(children);
     if (!preferredPath.isBlank() && !preferredPath.equals(safeText(root.downloadPath))) {
       root.downloadPath = preferredPath;
       changed = true;
@@ -870,10 +876,20 @@ public final class ResourceActions {
     return changed;
   }
 
+  private static boolean companion(ResourceEntity child) {
+    String key = safeText(child.sourceKey);
+    return key.contains("#motion-original:") || key.contains("#still-original:");
+  }
+
+  private static int logicalCount(List<ResourceEntity> children) {
+    return Math.max(1, (int) children.stream().filter(child -> !companion(child)
+        && !safeText(child.sourceKey).endsWith("#cover")).count());
+  }
+
   private static String preferredTopLevelPath(@NonNull List<ResourceEntity> children) {
     for (ResourceEntity child : children) {
       if (child != null
-          && child.type == CardType.VIDEO
+          && child.type == CardType.VIDEO && !companion(child)
           && child.downloadPath != null
           && !child.downloadPath.isBlank()) {
         return child.downloadPath;

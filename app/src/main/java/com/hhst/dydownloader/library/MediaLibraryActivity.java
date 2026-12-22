@@ -53,6 +53,12 @@ import okhttp3.OkHttpClient;
 /** UI-only adapter. The Flutter engine lives in this launcher's activity lifecycle. */
 public final class MediaLibraryActivity extends FlutterActivity {
   private final ExecutorService copies = idleExecutor(1);
+  private volatile SmartGroups.Availability availability = new SmartGroups.Availability();
+  private volatile int previewSerial;
+  @Override protected void onResume(){
+    availability = new SmartGroups.Availability();
+    super.onResume();
+  }
   private final ExecutorService queries = idleExecutor(1);
   private final ExecutorService thumbnails = idleExecutor(2);
   private final ExecutorService links = idleExecutor(1);
@@ -74,6 +80,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
   private AppDatabase observedDatabase;
   private boolean keepObserver = true;
   private volatile boolean libraryVisible;
+  private volatile TasteStore taste;
   private boolean queueMounted, reportingProgress;
 
   private void syncQueueVisibility() {
@@ -103,9 +110,11 @@ public final class MediaLibraryActivity extends FlutterActivity {
     channel.invokeMethod("changed", tables);
   };
   private final InvalidationTracker.Observer dataObserver = new InvalidationTracker.Observer(
-      "resources", "library_collections", "library_memberships", "library_creator_state", "download_tasks") {
+      "resources", "library_collections", "library_memberships", "library_creator_state", "download_tasks", "ai_hit", "ai_state") {
     @Override public void onInvalidated(@NonNull Set<String> tables) {
       synchronized (changes) {
+        if(tables.contains("resources")) availability = new SmartGroups.Availability();
+        if(tables.contains("resources")||tables.contains("ai_hit")||tables.contains("library_memberships"))taste=null;
         changes.addAll(tables);
         if (libraryVisible && !main.hasCallbacks(notifyUi)) main.postDelayed(notifyUi, 180);
       }
@@ -186,6 +195,8 @@ public final class MediaLibraryActivity extends FlutterActivity {
 
   @Override protected void onStart() {
     super.onStart();
+    AnalysisJob.visible(this,true);
+    PreviewJob.resume(this);
     libraryVisible = true;
     syncQueueVisibility();
     synchronized (changes) {
@@ -200,6 +211,8 @@ public final class MediaLibraryActivity extends FlutterActivity {
     linksHttp.connectionPool().evictAll();
     main.removeCallbacks(notifyUi);
     covers.evictAll();
+    AnalysisJob.visible(this,false);
+    taste=null;
     super.onStop();
   }
 
@@ -227,11 +240,19 @@ public final class MediaLibraryActivity extends FlutterActivity {
 
   private void call(MethodCall call, MethodChannel.Result result) {
     switch (call.method) {
+      case "exportBlind" -> {
+        if(exporting!=null||LibraryLock.blocked(this)){result.success(false);return;}
+        exporting=result;
+        try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"blind.jsonl"),3218);}
+        catch(android.content.ActivityNotFoundException e){exporting=null;result.success(false);}
+      }
       case "queueVisibility" -> {
         queueMounted = flag(call, "visible");
         syncQueueVisibility();
         result.success(null);
       }
+      case "libraryLock" -> LibraryLock.configure(this,flag(call,"value"),result);
       case "pickOriginal" -> pickOriginal(call, result);
       case "nativeSettings" -> {
         startActivity(new Intent(this, SettingsActivity.class));
@@ -285,7 +306,8 @@ public final class MediaLibraryActivity extends FlutterActivity {
       case "setAppearance" -> {
         var edit = prefs().edit();
         for (var setting : ((Map<?, ?>) call.arguments).entrySet()) {
-          if (setting.getValue() instanceof Boolean value) edit.putBoolean((String) setting.getKey(), value);
+          if (setting.getValue()==null) edit.remove((String)setting.getKey());
+          else if (setting.getValue() instanceof Boolean value) edit.putBoolean((String) setting.getKey(), value);
           else if (setting.getValue() instanceof String value) edit.putString((String) setting.getKey(), value);
         }
         edit.apply();
@@ -301,15 +323,20 @@ public final class MediaLibraryActivity extends FlutterActivity {
         // Snapshot before the page can be dismissed while the query executor is busy.
         var selected = call.method.equals("saveWorkLink") ? linkedWork : null;
         var executor = switch (call.method) {
-          case "thumb" -> thumbnails;
+          case "thumb","aiFrame","avatar" -> thumbnails;
+          case "blind" -> links;
+          case "aiAction" -> Set.of("compare","models","test").contains(str(call,"action"))?links:queries;
           case "retainOriginals", "clearOriginals" -> copies;
           default -> queries;
         };
+        int request = call.method.equals("groupPreview") ? ++previewSerial : 0;
         executor.execute(() -> {
           try {
-            result.success(!libraryVisible && call.method.equals("thumb") ? null : query(call, selected));
+            if(request!=0 && (request!=previewSerial || !libraryVisible)){result.success(null);return;}
+            result.success(!libraryVisible && (call.method.equals("thumb")||call.method.equals("aiFrame")) ? null : query(call, selected));
           } catch (DownloadQueue.ScheduleUnavailable denied) {
             result.error("schedule", "系统拒绝调度，未加入下载队列。请检查后台权限后重试。", null);
+          } catch (AiLibrary.Halt rejected) { result.error("analysis",rejected.getMessage(),null);
           } catch (OperationFailed rejected) {
             result.error("operation", rejected.getMessage(), null);
           } catch (java.io.FileNotFoundException missing) {
@@ -389,6 +416,71 @@ public final class MediaLibraryActivity extends FlutterActivity {
     var resources = database.resourceDao();
     long id = number(call, "id");
     switch (call.method) {
+      case "previewSettings" -> {return PreviewJob.settings(this);}
+      case "previewAction" -> {
+        PreviewJob.command(this,str(call,"action"),(int)number(call,"value"));
+        refreshCopies();
+        return true;
+      }
+      case "avatar" -> {
+        String url=str(call,"url");
+        if(!url.startsWith("https://"))return null;
+        var idx=new AiIndex(database);
+        long work=idx.value("SELECT id FROM resources WHERE avatar=? AND parentId=0 ORDER BY id DESC LIMIT 1",url);
+        if(work==0)return null;
+        var row=resources.getById(work);
+        if(row==null)return null;
+        byte[] bytes=call.argument("bytes");
+        if(bytes==null)return PreviewJob.read(this,work,-2);
+        if(bytes.length>0&&bytes.length<=2097152&&PreviewJob.keep(this)){
+          var image=android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)),
+            (decoder,info,source)->{
+              var size=info.getSize();decoder.setTargetSampleSize(Math.max(1,Math.max(size.getWidth(),size.getHeight())/144));
+              decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+            });
+          PreviewJob.save(this,row,-2,0,image,PreviewJob.prefs(this).getLong("previewEpoch",0));
+        }
+        return null;
+      }
+      case "aiAction" -> {taste=null;return new AiLibrary(this).post(call,ids(call));}
+      case "privateTaste" -> {
+        var view=taste;
+        if(view==null||!view.today.equals(java.time.LocalDate.now())||!view.zone.equals(java.time.ZoneId.systemDefault()))
+          taste=view=new TasteStore(new AiLibrary(this));
+        return view.page(call,()->libraryVisible);
+      }
+      case "ruleInfo" -> {return new AiLibrary(this).ruleInfo();}
+      case "blind" -> {
+        var owner=new AiLibrary(this);
+        return new Blind(owner,()->{
+          if(!libraryVisible||LibraryLock.blocked(this)||owner.index.busy())throw new AiLibrary.Halt("请解锁，并在下载结束后于前台操作");
+        }).page(call);
+      }
+      case "aiSettings" -> {return new AiLibrary(this).settings();}
+      case "creatorGroups" -> {return new SmartGroups(new AiLibrary(this)).people(call);}
+      case "groupCenter", "groupPreview", "groupEdit", "wordImpact" -> {
+        var groups=new SmartGroups(new AiLibrary(this),availability);
+        return switch(call.method){
+          case "groupCenter" -> groups.center(call);
+          case "groupPreview" -> groups.preview(call);
+          case "wordImpact" -> Map.of("rules",groups.references(str(call,"key")),"works",groups.matches(str(call,"key")));
+          default -> groups.edit(call);
+        };
+      }
+      case "aiDetail" -> {
+        var ai=new AiIndex(database);
+        var state=ai.rows("SELECT provider,target,version,status,summary,adult FROM ai_state WHERE work=?",id);
+        return Map.of("state",state.isEmpty()?Map.of():state.get(0),"hits",ai.evidence(id),"review",new AiReview(new AiLibrary(this)).detail(id),
+            "calls",ai.rows("SELECT provider,model,stamp,input+output tokens,amount,pending FROM ai_usage WHERE work=? ORDER BY stamp DESC LIMIT 12",id));
+      }
+      case "aiFrame" -> {
+        var row=resources.getById(id);
+        if(row==null||row.downloadPath==null||StorageReferenceUtils.isRemoteReference(row.downloadPath))return null;
+        long ms=number(call,"atMs");
+        var bytes=PreviewJob.read(this,id,ms);
+        if(bytes!=null)return bytes;
+        return AiFrames.thumb(this,row,ms);
+      }
       case "home" -> {
         return Map.of("stats", stats(library), "collections", collections(library),
             "recent", recent(library));
@@ -470,13 +562,33 @@ public final class MediaLibraryActivity extends FlutterActivity {
       }
       case "recent" -> { return recent(library); }
       case "works" -> {
-        return works(library.works(str(call, "kind"), str(call, "author"),
+        if(!str(call,"q").isBlank()||call.hasArgument("all")||call.hasArgument("rule")||number(call,"days")>0){
+          var ai=new AiLibrary(this);
+          var aliases=ai.vocab.path("别名");
+          var prepared=new SmartGroups(ai,availability).prepare(call.arguments);
+          var page=works(database,library.filtered(AiIndex.filter(prepared,offset(call),aliases)));
+          ai.index.attach(page,call,aliases);
+          return page;
+        }
+        return works(database,library.works(str(call, "kind"), str(call, "author"),
             number(call, "since"), number(call, "collection"), str(call, "q"),
             str(call, "sort"), 40, offset(call)));
       }
       case "creators" -> {
-        return library.creators(str(call,"q"), str(call,"sort"), str(call,"filter"), 40, offset(call)).stream()
+        String group=str(call,"creatorGroup");
+        String members=group.isEmpty()?"":new SmartGroups(new AiLibrary(this)).members(group);
+        var people=library.creatorsIn(str(call,"q"),str(call,"sort"),str(call,"filter"),Boolean.TRUE.equals(call.argument("home"))?10:40,offset(call),members).stream()
             .map(MediaLibraryActivity::creator).toList();
+        if(!people.isEmpty()&&Boolean.TRUE.equals(call.argument("covers"))){
+          var keys=people.stream().map(x->x.get("key")).toArray();
+          var covers=new HashMap<String,List<Long>>();
+          for(var cover:new AiIndex(database).rows("SELECT accountKey,id FROM (SELECT accountKey,id,"
+              +"row_number() OVER(PARTITION BY accountKey ORDER BY savedAt DESC,id DESC) pos FROM library_works WHERE accountKey IN ("
+              +AiIndex.marks(keys.length)+")) WHERE pos<=3 ORDER BY pos",keys))
+            covers.computeIfAbsent((String)cover.get("accountKey"),k->new ArrayList<>()).add((Long)cover.get("id"));
+          for(var person:people) person.put("covers",covers.get(person.get("key")));
+        }
+        return people;
       }
       case "collections" -> { return collections(library); }
       case "memberships" -> { return library.memberships(id); }
@@ -522,7 +634,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
               row.downloadPath = LibraryCopies.resolve(this, row);
               return row.toResourceItem();
             }).toList();
-        onUi(() -> PreviewActivity.launch(this, item, siblings));
+        onUi(() -> PreviewActivity.launch(this, item, siblings,call.hasArgument("seekMs")?(int)number(call,"seekMs"):-2,work.parentId>0?work.parentId:work.id));
         return true;
       }
       case "share" -> {
@@ -571,7 +683,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
   }
 
   private static final int PICK_ORIGINAL = 3217;
-  private MethodChannel.Result picking;
+  private MethodChannel.Result picking,exporting;
   private long pickedId;
 
   private void pickOriginal(MethodCall call, MethodChannel.Result result) {
@@ -588,6 +700,22 @@ public final class MediaLibraryActivity extends FlutterActivity {
   }
 
   @Override protected void onActivityResult(int code, int status, Intent data) {
+    if(code==3218&&exporting!=null){
+      var reply=exporting;exporting=null;
+      if(status!=RESULT_OK||data==null||data.getData()==null){reply.success(false);return;}
+      links.execute(()->{
+        try{
+          var content=new Blind(new AiLibrary(this),()->{}).export();
+          if(LibraryLock.blocked(this)){reply.success(false);return;}
+          try(var out=getContentResolver().openOutputStream(data.getData(),"wt")){
+            if(out==null)throw new IOException();
+            out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          }
+          reply.success(true);
+        }catch(IOException|SecurityException e){reply.success(false);}
+      });
+      return;
+    }
     if (code != PICK_ORIGINAL || picking == null) { super.onActivityResult(code, status, data); return; }
     var result = picking;
     long id = pickedId;
@@ -597,6 +725,8 @@ public final class MediaLibraryActivity extends FlutterActivity {
     copies.execute(() -> {
       try {
         String message = LibraryCopies.importPicked(this, id, source);
+        var row=AppDatabase.getDatabase(this).resourceDao().getById(id);
+        if(row!=null)PreviewJob.saved(this,java.util.Collections.singletonMap(row.downloadPath,null));
         refreshCopies();
         result.success(message);
       } catch (IOException | RuntimeException failure) {
@@ -618,10 +748,16 @@ public final class MediaLibraryActivity extends FlutterActivity {
 
   private Map<String, Object> slide(ResourceEntity row) {
     var copy = LibraryCopies.copy(this, row);
-    return Map.of("id", row.id, "width", row.width, "height", row.height,
+    var frames=PreviewJob.frames(this,row);
+    boolean ok=copy!=null||StorageReferenceUtils.exists(this,row.downloadPath);
+    var value=new HashMap<String,Object>();
+    value.put("frames",frames);
+    value.put("state",copy!=null?"副本可用":ok?"原件可用":frames.isEmpty()?"无预览 · 需关联":"仅预览");
+    value.putAll(Map.of("id", row.id, "width", row.width, "height", row.height,
         "bytes", row.sizeBytes, "kept", copy != null,
-        "available", copy != null || StorageReferenceUtils.exists(this, row.downloadPath),
-        "video", row.type == com.hhst.dydownloader.model.CardType.VIDEO, "type", LibraryCopies.label(row));
+        "available",ok,
+        "video", row.type == com.hhst.dydownloader.model.CardType.VIDEO, "type", LibraryCopies.label(row)));
+    return value;
   }
 
   private Map<String, Object> localDetail(ResourceDao dao, ResourceEntity work) {
@@ -662,6 +798,12 @@ public final class MediaLibraryActivity extends FlutterActivity {
     IOException failure = null;
     for (var child : candidates) {
       if (!libraryVisible) return null;
+      var frames=PreviewJob.frames(this,child);
+      if(!frames.isEmpty()){
+        var first=frames.get(0);
+        var local=PreviewJob.read(this,(long)first.get("item"),(long)first.get("atMs"));
+        if(local!=null)return local;
+      }
       String ref = LibraryCopies.resolve(this, child);
       if (ref == null || ref.isBlank() || StorageReferenceUtils.isRemoteReference(ref)) continue;
       try {
@@ -707,12 +849,20 @@ public final class MediaLibraryActivity extends FlutterActivity {
             .map(Long::parseLong).toList())).toList();
   }
 
-  private static List<Map<String, Object>> recent(LibraryDao library) {
-    return works(library.works("", "", 0, 0, "", "", 5, 0));
+  private List<Map<String, Object>> recent(LibraryDao library) {
+    return works(AppDatabase.getDatabase(this),library.works("", "", 0, 0, "", "", 8, 0));
   }
 
-  private static List<Map<String,Object>> works(List<LibraryWork.Snapshot> page) {
-    return page.stream().map(MediaLibraryActivity::work).toList();
+  private static List<Map<String,Object>> works(AppDatabase database,List<LibraryWork.Snapshot> page) {
+    var values=page.stream().map(MediaLibraryActivity::work).toList();
+    var ids=page.stream().filter(w->"video".equals(w.kind)).map(w->w.id).toArray();
+    if(ids.length>0){
+      var durations=new HashMap<Object,Object>();
+      for(var r:new AiIndex(database).rows("SELECT item,max(duration) ms FROM preview_frames WHERE atMs>=0 AND item IN ("+AiIndex.marks(ids.length)+") GROUP BY item",ids))
+        durations.put(r.get("item"),r.get("ms"));
+      for(var v:values)v.put("duration",durations.get(v.get("id")));
+    }
+    return values;
   }
 
   private static Map<String,Object> work(LibraryWork.Snapshot w) {

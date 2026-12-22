@@ -73,6 +73,16 @@ public class PreviewActivity extends AppCompatActivity {
   }
 
   public static boolean launch(Context context, ResourceItem item, List<ResourceItem> siblings) {
+    return launch(context,item,siblings,-2);
+  }
+
+  public static boolean launch(Context context, ResourceItem item, List<ResourceItem> siblings,int seekMs) {
+    return launch(context,item,siblings,seekMs,0);
+  }
+  private long watchStart;
+  private int watchPos,watchElapsed;
+  private boolean watchSent;
+  public static boolean launch(Context context, ResourceItem item,List<ResourceItem> siblings,int seekMs,long work) {
     if (context == null || item == null) {
       return false;
     }
@@ -92,6 +102,8 @@ public class PreviewActivity extends AppCompatActivity {
             .putExtra(EXTRA_TITLE, item.text())
             .putExtra(EXTRA_TYPE, type)
             .putExtra(EXTRA_SOURCE, source);
+    intent.putExtra("tasteWork",work);
+    if(seekMs>=-1)intent.putExtra("matchMs",seekMs);
     if ("image".equals(type) && siblings != null && !siblings.isEmpty()) {
       ArrayList<String> imageSources = new ArrayList<>();
       ArrayList<String> liveSources = new ArrayList<>();
@@ -223,7 +235,7 @@ public class PreviewActivity extends AppCompatActivity {
     previewIsVideo = "video".equals(type);
     if (source != null && !source.isBlank() && !looksLikeRemote(source)) {
       previewPositionKey = type + ":" + source;
-      if (previewIsVideo) lastPlaybackPosition = previewPrefs().getInt(previewPositionKey, 0);
+      if (previewIsVideo) lastPlaybackPosition = getIntent().getIntExtra("matchMs",previewPrefs().getInt(previewPositionKey, 0));
     }
     repeatVideo = previewPrefs().getBoolean("repeat", true);
     previewSpeed = previewPrefs().getFloat("speed", 1f);
@@ -313,9 +325,15 @@ public class PreviewActivity extends AppCompatActivity {
               if (videoView.isPlaying()) {
                 lastPlaybackPosition = Math.max(0, videoView.getCurrentPosition());
                 resumePlaybackOnResume = false;
+                watchStart=0;
                 videoView.pause();
               } else {
                 resumePlaybackOnResume = true;
+                if(!watchSent&&getIntent().getLongExtra("tasteWork",0)>0){
+                  watchStart=com.hhst.dydownloader.library.TasteStore.session(this);
+                  watchPos=videoView.getCurrentPosition();
+                  watchElapsed=0;
+                }
                 videoView.start();
                 lastPlaybackPosition = 0;
               }
@@ -432,7 +450,7 @@ public class PreviewActivity extends AppCompatActivity {
       imagePager.setAdapter(new ImagePagerAdapter(imageSourcesList));
       imagePager.setOffscreenPageLimit(1);
       int initialIndex = getIntent().getIntExtra(EXTRA_INITIAL_INDEX, 0);
-      if (previewPositionKey != null) {
+      if (previewPositionKey != null && !getIntent().hasExtra("matchMs")) {
         initialIndex = previewPrefs().getInt(previewPositionKey, initialIndex);
       }
       initialIndex = Math.max(0, Math.min(initialIndex, sources.size() - 1));
@@ -524,6 +542,8 @@ public class PreviewActivity extends AppCompatActivity {
                   return;
                 }
                 boolean hasMotion = range != null;
+                if(hasMotion&&getIntent().getIntExtra("matchMs",-1)>=0&&position==getIntent().getIntExtra(EXTRA_INITIAL_INDEX,0))
+                  imagePager.post(()->{if(currentPageIndex==position&&!isDestroyed()&&!motionPlaying)startMotionPlayback(position);});
                 liveBadge.setVisibility(hasMotion ? View.VISIBLE : View.GONE);
                 topPills.setVisibility(showCounter || hasMotion ? View.VISIBLE : View.GONE);
               });
@@ -661,6 +681,8 @@ public class PreviewActivity extends AppCompatActivity {
             }
             fitTextureViewToContainer(
                 holder.motionView, holder.itemView, mp.getVideoWidth(), mp.getVideoHeight());
+            int target=getIntent().getIntExtra("matchMs",-1);
+            if(target>=0){mp.seekTo(target,MediaPlayer.SEEK_CLOSEST);getIntent().removeExtra("matchMs");}
             mp.start();
             holder.motionView.animate().alpha(1f).setDuration(150L).start();
           });
@@ -945,6 +967,15 @@ public class PreviewActivity extends AppCompatActivity {
           public void run() {
             if (videoView.isShown()) {
               int position = videoView.getCurrentPosition();
+              if(watchStart>0){
+                int delta=position-watchPos;
+                watchPos=position;
+                if(isScrubbing||delta<0||delta>1200||!hasWindowFocus())watchStart=0;
+                else if(videoDuration>0&&videoView.isPlaying()&&(watchElapsed+=delta)>=Math.min(10000,videoDuration/2)){
+                  com.hhst.dydownloader.library.TasteStore.watched(PreviewActivity.this,getIntent().getLongExtra("tasteWork",0),watchStart);
+                  watchSent=true;watchStart=0;
+                }
+              }
               updateProgressViews(progressBar, position);
               currentTime.setText(formatTime(position));
               progressHandler.postDelayed(this, 400);
@@ -979,6 +1010,7 @@ public class PreviewActivity extends AppCompatActivity {
 
   @Override
   protected void onPause() {
+    watchStart=0;
     if (previewPositionKey != null && (!previewIsVideo || videoPrepared)) {
       int position = previewIsVideo ? Math.max(0, videoView.getCurrentPosition()) : currentPageIndex;
       previewPrefs().edit().putInt(previewPositionKey, position).apply();

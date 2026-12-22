@@ -1,0 +1,1 @@
+{"secondsUpperInclusive":[5,15,30,60,180,null],"profiles":{"经济":[3,4,6,8,12,16],"均衡":[5,8,12,16,24,32],"高精度":[7,12,18,24,32,48]},"default":"均衡","maxImagesPerBatch":6,"maxLongEdgePx":960,"albumMaxPerWork":32,"maxTotalPerMixedWork":48,"concurrency":1,"candidateMultiplier":3,"capNote":"长视频最后一档，按作品限额和服务上限取更低值，封面也计入请求费用。"}
