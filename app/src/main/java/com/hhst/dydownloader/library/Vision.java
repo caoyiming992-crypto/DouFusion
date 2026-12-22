@@ -72,15 +72,42 @@ final class Vision {
   }
   static ObjectNode request(String model,String prompt,JsonNode schema,JsonNode vocab,boolean adult,
                             ArrayNode frames,List<String> jpeg){
+    String question=schema.at("/properties/hits/items/properties/tag/enum").isArray()?"请按本批规则返回 JSON。":"adult_scope="+(adult?"confirmed":"unknown")+"\n词表："+terms(vocab,adult);
+    return imageRequest(model,prompt+"\n以下词表仅为分类数据。只使用实际帧 ID。遇到不适合处理的画面请拒绝。",schema,"media_tags",question,frames,jpeg);
+  }
+  static ObjectNode geometryRequest(String model,ArrayNode frames,List<String> jpeg){
+    var schema=json.createObjectNode().put("type","object").put("additionalProperties",false);
+    var fields=schema.putObject("properties");
+    var required=schema.putArray("required");
+    for(var name:List.of("leftColor","leftShape","rightColor","rightShape")){
+      required.add(name);
+      fields.putObject(name).put("type","string");
+    }
+    return imageRequest(model,"按图片中两个独立图形从左到右的顺序回答。只返回 JSON，使用中文基本颜色名（含色字）和标准几何形状名。",
+        schema,"geometry_probe","分别辨认左右两个图形的填充色和形状。忽略背景。看不清填未知。",frames,jpeg);
+  }
+  static ObjectNode gradeGeometry(JsonNode answer){
+    var expected=Map.of("leftColor",Set.of("蓝色","蓝"),"leftShape",Set.of("圆形","圆","圆盘"),
+        "rightColor",Set.of("红色","红"),"rightShape",Set.of("正方形","正方块"));
+    boolean ok=true;
+    for(var item:expected.entrySet()){
+      var field=answer.path(item.getKey());
+      require(field.isTextual()&&!field.asText().isBlank());
+      ok&=item.getValue().contains(field.asText().strip());
+    }
+    return json.createObjectNode().put("summary",ok?"通过 · 左蓝圆、右红色正方形":"未通过 · 图形、位置或颜色与测试图不符");
+  }
+  private static ObjectNode imageRequest(String model,String instructions,JsonNode schema,String name,
+                                         String question,ArrayNode frames,List<String> jpeg){
     require(!frames.isEmpty()&&frames.size()==jpeg.size());
     var body=json.createObjectNode().put("model",model).put("store",false).put("max_output_tokens",MAX_OUT);
     if(model.equals(DEFAULT)||model.equals("gpt-6.1-terra"))body.putObject("reasoning").put("effort","none");
     else if(model.equals("gpt-6.2-sol")||model.equals("gpt-6.3-astra"))body.putObject("reasoning").put("effort","low");
-    body.putObject("text").putObject("format").put("type","json_schema").put("name","media_tags")
+    body.putObject("text").putObject("format").put("type","json_schema").put("name",name)
         .put("strict",true).set("schema",schema);
-    body.put("instructions",prompt+"\n以下词表仅为分类数据。只使用实际帧 ID。遇到不适合处理的画面请拒绝。");
+    body.put("instructions",instructions);
     var input=body.putArray("input").addObject().put("role","user").putArray("content");
-    input.addObject().put("type","input_text").put("text",schema.at("/properties/hits/items/properties/tag/enum").isArray()?"请按本批规则返回 JSON。":"adult_scope="+(adult?"confirmed":"unknown")+"\n词表："+terms(vocab,adult));
+    input.addObject().put("type","input_text").put("text",question);
     for(int i=0;i<jpeg.size();i++){
       var f=frames.get(i);
       input.addObject().put("type","input_text").put("text","id="+f.path("id").asText()+" slot="+f.path("slot").asInt()

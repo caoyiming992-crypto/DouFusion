@@ -417,7 +417,9 @@ class AiLibrary {
     long stamp=System.currentTimeMillis();
     double[] rates=rates(!peak(Instant.ofEpochMilli(stamp)));
     String requested=model();
-    var batch=book().new Batch(frames,adult);
+    // Model comparison uses id zero too, but always refers to a real work.
+    boolean probe=id==0&&compareWork==0;
+    var batch=probe?null:book().new Batch(frames,adult);
     synchronized(LOCK){
       if(LibraryLock.blocked(context)||!owner.enabled()||!current(context).equals(owner.provider)||owner.prefs.getLong("epoch",0)!=epoch||
           id!=0&&(prefs.getBoolean("paused",false)||index.value("SELECT generation FROM ai_state WHERE work=? AND status='提取中' AND provider=? AND target=?",id,provider,requested)!=gen))
@@ -428,7 +430,7 @@ class AiLibrary {
       double reserve=quote.reserve();
       for(String period:List.of("day","month"))
         if(((Number)totals(day(period.equals("month"))).get("amount")).doubleValue()+reserve>budget(period))throw new Halt(LIMIT);
-      var body=batch.requestBody(requested,assetText()+" 优先观察以下类别的可见证据，不改变命中标准："+new Queue23(this).focus(),asset("ai03-schema.json"),frames,images);
+      var body=probe?geometryRequest(requested,frames,images):batch.requestBody(requested,assetText()+" 优先观察以下类别的可见证据，不改变命中标准："+new Queue23(this).focus(),asset("ai03-schema.json"),frames,images);
       if(json.writeValueAsBytes(body).length>8*1024*1024)throw new Halt("请求超过本地体积预算");
       if(index.busy())throw new Halt("已暂停");
       call=api(deep?chat(body,prefs.getBoolean("thinking",false)):body);
@@ -467,8 +469,8 @@ class AiLibrary {
       if(!problem.isEmpty())throw new Halt(problem,(input(u)>=0?"BILLED_HTTP_":"HTTP_")+response.code());
       try{
         var data=answer(answer);
-        var output=batch.decode(data,false);
-        if(output.path("hits").isEmpty()&&output.path("summary").asText().isBlank()&&!batch.weak)
+        var output=probe?gradeGeometry(data):batch.decode(data,false);
+        if(!probe&&!batch.weak&&output.path("hits").isEmpty()&&output.path("summary").asText().isBlank())
           throw new Halt("信息不足","EMPTY_RESULT");
         output.put("actual",actual).put("amount",amount).put("input",input(u)).put("output",output(u)).put("cached",cached(u)).put("request",requestId);
         status=String.format(Locale.ROOT,"%s · %d Token · 估算 %s%.7f",actual,input(u)+output(u),deep?"¥":"$",amount);

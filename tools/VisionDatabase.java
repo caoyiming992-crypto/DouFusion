@@ -322,6 +322,19 @@ public class VisionDatabase {
        var prefix=SmartGroups.scoped(new MethodCall("works",Map.of("state",e.getKey())),json.createObjectNode(),params);
        check(query(prefix+"SELECT count(*) FROM scope",params.toArray())==e.getValue());
      }
+     st.execute("SAVEPOINT statusCounts");
+     st.execute("INSERT INTO ai_state SELECT id,2,0,0,0,'本机','test',CASE id WHEN 4 THEN '部分完成' WHEN 5 THEN '无法解码画面' ELSE '完成' END,'','','' FROM resources WHERE id BETWEEN 2 AND 6");
+     st.execute("INSERT INTO df_profile VALUES(3,'{}','a','image',1,0,1),(6,'{}','b','video',1,0,0)");
+     st.execute("INSERT INTO df_prediction VALUES(6,'穿搭',1,'test',0.8,0.3,1,0,'{}')");
+     for(var bucket:Map.of("empty",1,"pending",562,"done",4,"ideas",2,"partial",1,"failed",1).entrySet()){
+       var params=new ArrayList<Object>();
+       var prefix=SmartGroups.scoped(new MethodCall("works",Map.of("state",bucket.getKey())),json.createObjectNode(),params);
+       check(query(prefix+"SELECT count(*) FROM scope",params.toArray())==bucket.getValue());
+       if(bucket.getKey().equals("empty"))check(query(prefix+"SELECT id FROM scope",params.toArray())==2);
+     }
+     st.execute("ROLLBACK TO statusCounts");
+     st.execute("RELEASE statusCounts");
+     System.out.println("Q12 568 works: 562 pending, done 4 (tagged 1, empty #2, model candidate 1, personal candidate 1), partial 1, failed 1");
      st.execute("INSERT INTO df_profile VALUES(2,'{}','offline','','1',0,0)");
      st.execute("INSERT INTO df_prior VALUES(1,2,'[]')");
      st.execute("UPDATE resources SET sizeBytes=182 WHERE id=2");
