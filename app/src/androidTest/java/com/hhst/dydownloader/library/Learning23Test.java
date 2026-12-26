@@ -138,7 +138,9 @@ public class Learning23Test {
     try(var device=new Device231(ai)){
       for(int n=0;n<6;n++){
         long id=n<3?image231(n):n==3?image231(6):resource(40*n,28,50);
-        t.enroll(List.of(id),false);
+        // Drive the same enrollment action on both sides of an in-place update.
+        assertEquals("已加入",ai.post(new MethodCall("aiAction",Map.of("action","enroll","value",false)),List.of(id)));
+        assertEquals(1,db.value("SELECT count(*) FROM df_training WHERE work=? AND verify=0",id));
         assertEquals("",device.encode(id,()->{}));
         assertEquals("",t.page(id,()->{}).get("source"));
         vote(id,n<3?1:-1,false);

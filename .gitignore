@@ -1,5 +1,8 @@
 *.iml
+__pycache__/
+.cxx/
 .gradle/
+.kotlin/
 /local.properties
 /.idea/
 .DS_Store
@@ -31,3 +34,4 @@ signing.properties
 *.log
 *.db
 *.sqlite
+/.models/

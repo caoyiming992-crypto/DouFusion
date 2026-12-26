@@ -1,0 +1,396 @@
+[
+  {
+    "id": "cross-work",
+    "scope": "work",
+    "tree": [
+      "all",
+      "meal",
+      "hosiery"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "meal"
+        ],
+        "no": []
+      },
+      {
+        "frame": "a:2",
+        "person": "p",
+        "yes": [
+          "hosiery"
+        ],
+        "no": []
+      }
+    ],
+    "want": "true"
+  },
+  {
+    "id": "cross-frame",
+    "scope": "frame",
+    "tree": [
+      "all",
+      "meal",
+      "hosiery"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "meal"
+        ],
+        "no": []
+      },
+      {
+        "frame": "a:2",
+        "person": "p",
+        "yes": [
+          "hosiery"
+        ],
+        "no": []
+      }
+    ],
+    "want": "unknown"
+  },
+  {
+    "id": "joint",
+    "scope": "frame",
+    "tree": [
+      "all",
+      "meal",
+      "hosiery"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "meal",
+          "hosiery"
+        ],
+        "no": []
+      }
+    ],
+    "want": "true"
+  },
+  {
+    "id": "pair-frame",
+    "scope": "frame",
+    "tree": [
+      "all",
+      "shirt",
+      "skirt"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "shirt"
+        ],
+        "no": [
+          "skirt"
+        ]
+      },
+      {
+        "frame": "a:1",
+        "person": "q",
+        "yes": [
+          "skirt"
+        ],
+        "no": [
+          "shirt"
+        ]
+      }
+    ],
+    "want": "true"
+  },
+  {
+    "id": "pair-person",
+    "scope": "person",
+    "tree": [
+      "all",
+      "shirt",
+      "skirt"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "shirt"
+        ],
+        "no": [
+          "skirt"
+        ]
+      },
+      {
+        "frame": "a:1",
+        "person": "q",
+        "yes": [
+          "skirt"
+        ],
+        "no": [
+          "shirt"
+        ]
+      }
+    ],
+    "want": "false"
+  },
+  {
+    "id": "unassigned",
+    "scope": "person",
+    "tree": [
+      "all",
+      "shirt",
+      "skirt"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "",
+        "yes": [
+          "shirt",
+          "skirt"
+        ],
+        "no": []
+      }
+    ],
+    "want": "unknown"
+  },
+  {
+    "id": "same-person",
+    "scope": "person",
+    "tree": [
+      "all",
+      "shirt",
+      "skirt"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "shirt",
+          "skirt"
+        ],
+        "no": []
+      }
+    ],
+    "want": "true"
+  },
+  {
+    "id": "missing",
+    "scope": "frame",
+    "tree": [
+      "all",
+      "fabric",
+      [
+        "not",
+        "pants"
+      ]
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "fabric"
+        ],
+        "no": []
+      }
+    ],
+    "want": "unknown"
+  },
+  {
+    "id": "explicit-no",
+    "scope": "frame",
+    "tree": [
+      "all",
+      "fabric",
+      [
+        "not",
+        "pants"
+      ]
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "fabric"
+        ],
+        "no": [
+          "pants"
+        ]
+      }
+    ],
+    "want": "true"
+  },
+  {
+    "id": "exclude",
+    "scope": "frame",
+    "tree": [
+      "all",
+      "fabric",
+      [
+        "not",
+        "pants"
+      ]
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "fabric",
+          "pants"
+        ],
+        "no": []
+      }
+    ],
+    "want": "false"
+  },
+  {
+    "id": "cat",
+    "scope": "work",
+    "tree": [
+      "any",
+      "cat",
+      "dog"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "",
+        "yes": [
+          "cat"
+        ],
+        "no": []
+      }
+    ],
+    "want": "true"
+  },
+  {
+    "id": "dog",
+    "scope": "work",
+    "tree": [
+      "any",
+      "cat",
+      "dog"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "",
+        "yes": [],
+        "no": [
+          "dog",
+          "cat"
+        ]
+      }
+    ],
+    "want": "false"
+  },
+  {
+    "id": "unknown",
+    "scope": "work",
+    "tree": [
+      "any",
+      "cat",
+      "dog"
+    ],
+    "rows": [],
+    "want": "unknown"
+  },
+  {
+    "id": "cross-track",
+    "scope": "frame",
+    "tree": [
+      "all",
+      "meal",
+      "hosiery"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "",
+        "yes": [
+          "meal"
+        ],
+        "no": []
+      },
+      {
+        "frame": "b:1",
+        "person": "",
+        "yes": [
+          "hosiery"
+        ],
+        "no": []
+      }
+    ],
+    "want": "unknown"
+  },
+  {
+    "id": "nested",
+    "scope": "work",
+    "tree": [
+      "all",
+      [
+        "any",
+        "cat",
+        "dog"
+      ],
+      [
+        "not",
+        "empty"
+      ]
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "",
+        "yes": [
+          "dog"
+        ],
+        "no": [
+          "empty"
+        ]
+      }
+    ],
+    "want": "true"
+  },
+  {
+    "id": "unknown-member",
+    "scope": "person",
+    "tree": [
+      "all",
+      "shirt",
+      "skirt"
+    ],
+    "rows": [
+      {
+        "frame": "a:1",
+        "person": "p",
+        "yes": [
+          "shirt"
+        ],
+        "no": [
+          "skirt"
+        ]
+      },
+      {
+        "frame": "a:1",
+        "person": "",
+        "yes": [
+          "skirt"
+        ],
+        "no": []
+      }
+    ],
+    "want": "unknown"
+  }
+]

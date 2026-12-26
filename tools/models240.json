@@ -1,0 +1,92 @@
+{
+  "Marqo-preprocessor_config.json": {
+    "url": "https://huggingface.co/Marqo/marqo-fashionCLIP/resolve/44f4c655124ed71e90cbf528d82f508d69d8a81b/preprocessor_config.json",
+    "sha": "035b2cd34ddaf00217c18c648db7e4c0eaade3c3490e3df4821f7d9c01907bde",
+    "size": 544
+  },
+  "Marqo-open_clip_config.json": {
+    "url": "https://huggingface.co/Marqo/marqo-fashionCLIP/resolve/44f4c655124ed71e90cbf528d82f508d69d8a81b/open_clip_config.json",
+    "sha": "274003b2ce3821652bddd63ad34b01a33f7a249172e2981aa25da4819a005ca5",
+    "size": 532
+  },
+  "Marqo-tokenizer_config.json": {
+    "url": "https://huggingface.co/Marqo/marqo-fashionCLIP/resolve/44f4c655124ed71e90cbf528d82f508d69d8a81b/tokenizer_config.json",
+    "sha": "b2ac37cfc97d696658795a9446b70521cf9abf9a9e4d1b6a3f2ebeea7c84d969",
+    "size": 693
+  },
+  "Marqo-config.json": {
+    "url": "https://huggingface.co/Marqo/marqo-fashionCLIP/resolve/44f4c655124ed71e90cbf528d82f508d69d8a81b/config.json",
+    "sha": "8a2d2b019ec9226a44dab06e194a3fd53082bd16d1cffa185b54a69db6e1d44d",
+    "size": 275
+  },
+  "Marqo-marqo_fashionCLIP.py": {
+    "url": "https://huggingface.co/Marqo/marqo-fashionCLIP/resolve/44f4c655124ed71e90cbf528d82f508d69d8a81b/marqo_fashionCLIP.py",
+    "sha": "27a9efbd4b0ccbdc9293f7146b9e9efb8cb4379ee064e998fc297f2ae0d5c758",
+    "size": 2312
+  },
+  "Marqo-README.md": {
+    "url": "https://huggingface.co/Marqo/marqo-fashionCLIP/resolve/44f4c655124ed71e90cbf528d82f508d69d8a81b/README.md",
+    "sha": "e641f4b3fa6e470f3d9dc2853064ec3722afb6e3fe16a16950e8933db8cf565c",
+    "size": 6827
+  },
+  "Marqo-tokenizer.json": {
+    "url": "https://huggingface.co/Marqo/marqo-fashionCLIP/resolve/44f4c655124ed71e90cbf528d82f508d69d8a81b/tokenizer.json",
+    "sha": "d2c22662278b8c26ed9ffb46428534fdda1a9f60de2fbec87b2c4377e775d1ac",
+    "size": 2224109
+  },
+  "Marqo-text_model_int8.onnx": {
+    "url": "https://huggingface.co/Marqo/marqo-fashionCLIP/resolve/44f4c655124ed71e90cbf528d82f508d69d8a81b/onnx/text_model_int8.onnx",
+    "sha": "2a941099c0a03b7b5535eb5e541c76170a821c1ba19169e95cf137fe064d4d3c",
+    "size": 64358586
+  },
+  "Marqo-vision_model_int8.onnx": {
+    "url": "https://huggingface.co/Marqo/marqo-fashionCLIP/resolve/44f4c655124ed71e90cbf528d82f508d69d8a81b/onnx/vision_model_int8.onnx",
+    "sha": "e7e5df63d6b9d10a5339a083e044cd18318b98793a21bb210488ff970cd8dc28",
+    "size": 87301091
+  },
+  "Xenova-preprocessor_config.json": {
+    "url": "https://huggingface.co/Xenova/segformer_b0_clothes/resolve/a2489ea8e7ec1ee912190546bad31a4906ccca76/preprocessor_config.json",
+    "sha": "e5a25d8fc054bf780be930e161b47d188bec1b0bf0a44fd5fdfb3f3312c0be0b",
+    "size": 374
+  },
+  "Xenova-config.json": {
+    "url": "https://huggingface.co/Xenova/segformer_b0_clothes/resolve/a2489ea8e7ec1ee912190546bad31a4906ccca76/config.json",
+    "sha": "627e2743a73957d0445b5796c4c533435d5d5b049218580909aa3c4a13997cd0",
+    "size": 1721
+  },
+  "Xenova-README.md": {
+    "url": "https://huggingface.co/Xenova/segformer_b0_clothes/resolve/a2489ea8e7ec1ee912190546bad31a4906ccca76/README.md",
+    "sha": "b2cfd89a82d9155e1a577ab43549db8a06def725c25ebf9f63d7cc9d0877a930",
+    "size": 1682
+  },
+  "Xenova-quantize_config.json": {
+    "url": "https://huggingface.co/Xenova/segformer_b0_clothes/resolve/a2489ea8e7ec1ee912190546bad31a4906ccca76/quantize_config.json",
+    "sha": "3e040d152077290cf648f4ed144013544d7a1161dd7013c6a412fdce1afc703a",
+    "size": 749
+  },
+  "Xenova-model_quantized.onnx": {
+    "url": "https://huggingface.co/Xenova/segformer_b0_clothes/resolve/a2489ea8e7ec1ee912190546bad31a4906ccca76/onnx/model_quantized.onnx",
+    "sha": "4f9d3e4fcf3e0b677ee0cf9810ebccdc7f478f9c69a60d38267bad598799ef73",
+    "size": 4384537
+  },
+  "mattmdjaga-README.md": {
+    "url": "https://huggingface.co/mattmdjaga/segformer_b0_clothes/resolve/7142c7f9d2be9ee39a47bd2091ad9d5fbe61bb1b/README.md",
+    "sha": "d2fdc741e4fd80e59c826ce1e2dfc3f28f40fcd4b45655fa456951fe1f268708",
+    "size": 1559
+  },
+  "mattmdjaga-config.json": {
+    "url": "https://huggingface.co/mattmdjaga/segformer_b0_clothes/resolve/7142c7f9d2be9ee39a47bd2091ad9d5fbe61bb1b/config.json",
+    "sha": "b1142790e14763a9b700446c601edad0b4e1dbdd47842ee61136f338a142e874",
+    "size": 1750
+  },
+  "mattmdjaga-preprocessor_config.json": {
+    "url": "https://huggingface.co/mattmdjaga/segformer_b0_clothes/resolve/7142c7f9d2be9ee39a47bd2091ad9d5fbe61bb1b/preprocessor_config.json",
+    "sha": "a608e3a47dcfba8dc052a766babb4b6c963285ab4f176bc6c1eb2b257fd3ad93",
+    "size": 271
+  },
+  "onnxruntime-android-1.24.3.aar": {
+    "url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.24.3/onnxruntime-android-1.24.3.aar",
+    "sha": "67397e4a970e75617f765d2015ceaf911917e1d822276cfb5792744e8085cbce",
+    "size": 40948335
+  }
+}

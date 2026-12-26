@@ -1105,16 +1105,23 @@ class _RenderSheetViewport extends RenderBox
     markNeedsLayout();
   }
 
+  // The presentation moves the painted child without relayout. Keep the
+  // accessibility transform in sync (including the final, resting position).
+  void _placementChanged() {
+    markNeedsPaint();
+    if (owner?.semanticsOwner != null) markNeedsSemanticsUpdate();
+  }
+
   set presentation(Animation<double> value) {
     if (identical(value, _presentation)) {
       return;
     }
     if (attached) {
-      _presentation.removeListener(markNeedsPaint);
-      value.addListener(markNeedsPaint);
+      _presentation.removeListener(_placementChanged);
+      value.addListener(_placementChanged);
     }
     _presentation = value;
-    markNeedsPaint();
+    _placementChanged();
   }
 
   set cover(Animation<double> value) {
@@ -1122,11 +1129,11 @@ class _RenderSheetViewport extends RenderBox
       return;
     }
     if (attached) {
-      _cover.removeListener(markNeedsPaint);
-      value.addListener(markNeedsPaint);
+      _cover.removeListener(_placementChanged);
+      value.addListener(_placementChanged);
     }
     _cover = value;
-    markNeedsPaint();
+    _placementChanged();
   }
 
   set coverReach(ValueListenable<double> value) {
@@ -1134,28 +1141,28 @@ class _RenderSheetViewport extends RenderBox
       return;
     }
     if (attached) {
-      _coverReach.removeListener(markNeedsPaint);
-      value.addListener(markNeedsPaint);
+      _coverReach.removeListener(_placementChanged);
+      value.addListener(_placementChanged);
     }
     _coverReach = value;
-    markNeedsPaint();
+    _placementChanged();
   }
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _model.addListener(markNeedsLayout);
-    _presentation.addListener(markNeedsPaint);
-    _cover.addListener(markNeedsPaint);
-    _coverReach.addListener(markNeedsPaint);
+    _presentation.addListener(_placementChanged);
+    _cover.addListener(_placementChanged);
+    _coverReach.addListener(_placementChanged);
   }
 
   @override
   void detach() {
     _model.removeListener(markNeedsLayout);
-    _presentation.removeListener(markNeedsPaint);
-    _cover.removeListener(markNeedsPaint);
-    _coverReach.removeListener(markNeedsPaint);
+    _presentation.removeListener(_placementChanged);
+    _cover.removeListener(_placementChanged);
+    _coverReach.removeListener(_placementChanged);
     super.detach();
   }
 

@@ -40,10 +40,15 @@ class SegmentedControl<T> extends StatelessWidget {
   final bool stretches;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => stretches && segments.length > 1
+      ? _Scrub<T>(this)
+      : _bar(context, null);
+
+  Widget _bar(BuildContext context, double? position) {
     final colorScheme = context.colorScheme;
     final count = segments.length;
-    final index = segments.indexWhere((segment) => segment.$1 == value);
+    final index = position?.round() ?? segments.indexWhere((segment) => segment.$1 == value);
+    final selected = index >= 0 ? segments[index].$1 : value;
     final size = this.size;
     final labelStyle = size == TonalButtonSize.compact
         ? AppTextStyle.footnote
@@ -67,17 +72,17 @@ class SegmentedControl<T> extends StatelessWidget {
     Widget segment(T option, String label) => PressSurface(
       fill: const Color(0x00000000),
       shape: AppShape.full,
-      look: option == value ? PressLook.none : PressLook.ink,
-      ringStandsOff: option == value,
-      selected: option == value,
+      look: option == selected ? PressLook.none : PressLook.ink,
+      ringStandsOff: option == selected,
+      selected: option == selected,
       childFills: true,
       // A null onPressed would unfocus the selected segment.
-      onPressed: option == value ? () {} : () => onChanged(option),
+      onPressed: option == selected ? () {} : () => onChanged(option),
       child: Center(
         child: AnimatedDefaultTextStyle(
           duration: context.motionDuration(_slideDuration),
-          style: styleOf(emphasized: option == value).copyWith(
-            color: option == value
+          style: styleOf(emphasized: option == selected).copyWith(
+            color: option == selected
                 ? colorScheme.onPrimary
                 : colorScheme.onSurfaceVariant,
           ),
@@ -107,14 +112,13 @@ class SegmentedControl<T> extends StatelessWidget {
             TweenAnimationBuilder<Rect?>(
               tween: RectTween(
                 end: Rect.fromLTWH(
-                  shares.take(index).fold(0, (sum, share) => sum + share) /
-                      whole,
+                  (position ?? shares.take(index).fold<int>(0, (sum, share) => sum + share)) / whole,
                   0,
                   shares[index] / whole,
                   1,
                 ),
               ),
-              duration: context.motionDuration(_slideDuration),
+              duration: position == null ? context.motionDuration(_slideDuration) : Duration.zero,
               curve: _slideCurve,
               builder: (context, span, child) => Align(
                 alignment: AlignmentDirectional(
@@ -139,4 +143,63 @@ class SegmentedControl<T> extends StatelessWidget {
       ),
     );
   }
+}
+
+// DouFusion only extends equal-width controls. No owner writes while dragging.
+// Keep Prism's existing drawing and use its normal tween for the final snap.
+class _Scrub<T> extends StatefulWidget {
+  const _Scrub(this.bar);
+  final SegmentedControl<T> bar;
+
+  @override
+  State<_Scrub<T>> createState() => _ScrubState<T>();
+}
+
+class _ScrubState<T> extends State<_Scrub<T>> {
+  double? position;
+
+  void move(double x) {
+    final width = context.size!.width;
+    const pad = SegmentedControl._sizedInset;
+    if (width <= pad * 2) return;
+    final count = widget.bar.segments.length;
+    final start = Directionality.of(context) == TextDirection.rtl ? width - x : x;
+    final next = ((start - pad) * count / (width - pad * 2) - .5)
+        .clamp(0, count - 1).toDouble();
+    if (position != next) setState(() => position = next);
+  }
+
+  @override
+  void didUpdateWidget(_Scrub<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final was = oldWidget.bar;
+    final now = widget.bar;
+    if (now.value != was.value || now.segments.length != was.segments.length) {
+      position = null;
+    }
+  }
+
+  void release(bool choose) {
+    final stop = position?.round();
+    if (stop == null) return;
+    setState(() => position = null);
+    final bar = widget.bar;
+    final value = bar.segments[stop].$1;
+    if (choose && value != bar.value) bar.onChanged(value);
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    excludeFromSemantics: true,
+    onHorizontalDragStart: (e) => move(e.localPosition.dx),
+    onHorizontalDragUpdate: (e) => move(e.localPosition.dx),
+    onHorizontalDragEnd: (_) => release(true),
+    onHorizontalDragCancel: () => release(false),
+    // A recognised drag reports end even on an OS pointer cancellation.
+    child: Listener(
+      onPointerCancel: (_) => release(false),
+      child: widget.bar._bar(context, position),
+    ),
+  );
 }

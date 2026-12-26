@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:library_ui/main.dart';
@@ -22,6 +23,9 @@ void main() {
         addTearDown(() => t.binding.setSurfaceSize(null));
         final writes = <String>[];
         messenger.setMockMethodCallHandler(Store.channel, (call) async {
+          if (call.method == 'thumb') {
+            return base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNQD0h+7hPFwMDAcClPHAAb9QO/rNZ0kAAAAABJRU5ErkJggg==');
+          }
           if (call.method == 'localDetail')
             return {'title': '本地示例', 'slides': [], 'originals': []};
           if(call.method=='catalog231')return {'words':[{'tag':'偏好甲','name':'偏好甲'},{'tag':'偏好乙','name':'偏好乙'}],'learn':true};
@@ -128,6 +132,12 @@ void main() {
         await tap('我的审美');
         await tap('继续');
         expect(find.textContaining('审美练习'), findsOneWidget);
+        for (var n=0;n<30 && find.text('保存并下一件').evaluate().isEmpty;n++) {
+          await t.runAsync(()=>Future<void>.delayed(const Duration(milliseconds:12)));
+          await t.pumpAndSettle();
+        }
+        expect(find.text('保存并下一件'), findsOneWidget);
+        expect(t.widgetList<RawImage>(find.byType(RawImage)).any((r)=>r.image!=null),isTrue);
         await tap('明确不符合');
         await tap('偏好甲');
         await tap('保存并下一件');

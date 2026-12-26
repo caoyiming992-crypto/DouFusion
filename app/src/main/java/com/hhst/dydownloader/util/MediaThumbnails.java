@@ -22,12 +22,19 @@ public final class MediaThumbnails extends RequestHandler {
 
   public MediaThumbnails(Context context) { this.context = context.getApplicationContext(); }
 
+  // A thumbnail may be the first request, before any native activity was created.
+  // Register the local URI handler before Picasso.get() can claim the singleton.
+  private static Picasso images() {
+    com.hhst.dydownloader.DYDownloaderApp.getInstance().ensurePicasso();
+    return Picasso.get();
+  }
+
   public static void bind(ImageView view, String local, String remote, Transformation effect) {
     if (local == null || local.isBlank() || StorageReferenceUtils.isRemoteReference(local)) {
       loadRemote(view, remote, effect);
       return;
     }
-    Picasso.get().load(localUri("local", local)).resize(SIZE.getWidth(), SIZE.getHeight()).centerCrop()
+    images().load(localUri("local", local)).resize(SIZE.getWidth(), SIZE.getHeight()).centerCrop()
         .placeholder(R.drawable.ic_placeholder).error(R.drawable.ic_placeholder)
         .into(view, new Callback() {
           @Override public void onSuccess() {}
@@ -36,7 +43,7 @@ public final class MediaThumbnails extends RequestHandler {
   }
 
   public static RequestCreator localThumbnail(String reference, int edge) {
-    return Picasso.get().load(localUri("local", reference)).resize(edge, edge).centerCrop();
+    return images().load(localUri("local", reference)).resize(edge, edge).centerCrop();
   }
 
   private static Uri localUri(String mode, String reference) {
@@ -45,17 +52,17 @@ public final class MediaThumbnails extends RequestHandler {
   }
 
   public static RequestCreator localPreview(String reference, int edge) {
-    return Picasso.get().load(localUri("preview", reference)).resize(edge, edge)
+    return images().load(localUri("preview", reference)).resize(edge, edge)
         .onlyScaleDown().centerInside();
   }
 
   private static void loadRemote(ImageView view, String remote, Transformation effect) {
     if (remote == null || remote.isBlank() || !StorageReferenceUtils.isRemoteReference(remote)) {
-      Picasso.get().cancelRequest(view);
+      images().cancelRequest(view);
       view.setImageResource(R.drawable.ic_placeholder);
       return;
     }
-    var load = Picasso.get().load(remote).fit().centerCrop()
+    var load = images().load(remote).fit().centerCrop()
         .placeholder(R.drawable.ic_placeholder).error(R.drawable.ic_placeholder);
     if (effect != null) load.transform(effect);
     load.into(view);
@@ -75,6 +82,16 @@ public final class MediaThumbnails extends RequestHandler {
     return request.uri != null && SCHEME.equals(request.uri.getScheme());
   }
 
+  // A private video may start with a fade. This first thumbnail is cached even
+  // when the permanent preview is generated later. Only seek again for black.
+  private static boolean black(android.graphics.Bitmap image) {
+    for (int y = 1; y < 8; y++) for (int x = 1; x < 8; x++) {
+      int rgb = image.getPixel(image.getWidth() * x / 8, image.getHeight() * y / 8);
+      if ((rgb & 0xe0e0e0) != 0) return false;
+    }
+    return true;
+  }
+
   @Override public Result load(Request request, int networkPolicy) throws IOException {
     String reference = request.uri.getQueryParameter("reference");
     Uri uri = StorageReferenceUtils.parseReference(reference);
@@ -91,7 +108,21 @@ public final class MediaThumbnails extends RequestHandler {
         retriever.setDataSource(context, uri);
         var frame = retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
             SIZE.getWidth(), SIZE.getHeight());
-        if (frame != null) return new Result(frame, Picasso.LoadedFrom.DISK);
+        if (frame != null) {
+          if (black(frame)) {
+            String ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (ms != null) {
+              long at = Math.min(800_000L, Long.parseLong(ms) * 250L);
+              var scene = retriever.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST,
+                  SIZE.getWidth(), SIZE.getHeight());
+              if (scene != null && scene != frame) {
+                frame.recycle();
+                frame = scene;
+              }
+            }
+          }
+          return new Result(frame, Picasso.LoadedFrom.DISK);
+        }
       } catch (RuntimeException unavailable) {
         throw new IOException("Unable to read video thumbnail", unavailable);
       }

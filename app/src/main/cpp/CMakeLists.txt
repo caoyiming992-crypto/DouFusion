@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(dfasset LANGUAGES C)
+add_library(dfasset SHARED weights.c frames.c)
+target_link_libraries(dfasset android jnigraphics)
+target_compile_options(dfasset PRIVATE -O3 -Wall -Werror)

@@ -1,0 +1,147 @@
+sheer|sheer black pantyhose|sheer black nylon stockings|see through black tights|thin black tights|dark stockings|black hosiery|semi sheer black tights|translucent black nylons
+full|black tights|black stockings|a skirt and black tights|a dress with black tights|black pantyhose
+feet|shiny black shoes and stockings|black tights and pumps|thin black pantyhose with shoes|high heels and black tights
+dark|a dark skirt with black nylons|a little black dress with tights|a short skirt with sheer black hosiery|a black dress over black pantyhose
+blackPants|dark jeans|black suit pants|black trousers|a pair of black pants|black skinny jeans
+yoga|black leggings|shiny black leather leggings|tight black yoga pants|athletic leggings|cropped black leggings
+bare|a skirt and bare legs|uncovered legs|a short dress and bare legs|bare legs under a dark skirt|a black dress with bare legs
+shadow|bare legs in the shade|bare legs with shadows|a dark shadow cast over bare skin|dimly lit bare legs|a dress in the shade
+tall|knee high boots|thigh high boots|long boots|tall leather boots|over the knee boots
+boots|black boots|shiny black boots|leather boots|high boots|boots
+short|short boots|ankle boots|booties|ankle high leather boots
+heel|high heels|high heel shoes|leather pumps|platform heels
+sneak|tennis shoes|running shoes|shoes|sneakers
+pale|nude stockings|beige pantyhose|tan tights|skin colored stockings
+white|gray tights|white pantyhose|light grey tights|white stockings
+concert|a dance costume|a stage outfit|performance clothes|a traditional costume
+cat|a kitten|a cat|a pet cat|a house cat|a tabby cat|a small kitten playing
+dog|a dog|a pet dog|a puppy|a pet
+wild|a wild animal|a fox|a rabbit|a horse|a squirrel|a tiger
+calf|black capri leggings|cropped black leggings to the knee|black exercise pants ending below the knees|black three quarter length leggings|black capri pants
+toe|high boots with heels|knee high leather boots|boots covering the knees
+sofa|black tights sitting down|crossed legs in black nylon stockings|a skirt and pantyhose while sitting on a sofa|black pantyhose sitting on a chair|a seated woman in black tights|semi sheer tights with legs crossed
+sitPants|black trousers sitting down|crossed legs in dark leggings|black jeans while sitting on a sofa|black dress pants sitting on a chair|a seated woman in black leggings|tight black pants with legs crossed
+sitLeg|bare legs sitting down|bare legs crossed|bare legs while sitting on a sofa|no stockings on legs sitting on a chair|a seated woman in a skirt with bare legs|bare knees crossed under a skirt
+saturated|red or pink tights|colored tights|purple nylon stockings|a skirt and colorful pantyhose|green stockings|blue tights
+flatBlack|thin black tights|black nylon stockings|black stockings|a skirt and black pantyhose|black tights|black hosiery
+socks|black socks|black knee socks|knee length black socks with bare thighs|black ankle socks|black over the knee socks
+opaque|thick black wool stockings|thick black tights|semi-opaque black pantyhose|tights in black|matte black pantyhose
+hosiery|sheer black stockings above tall black boots|a skirt and black tights tucked into boots|black knee high boots with pantyhose|thin black nylon stockings and leather boots|black tights over crossed knees in boots
+trousers|black leggings with leather boots|dark jeans tucked into black boots|black knee high boots with pants|black leather pants and dark shoes|black trousers tucked into high leather boots
+noSocks|bare legs above tall dark boots|a skirt and black boots with bare knees|knee high boots and bare thighs|black leather boots and no stockings|high boots on crossed bare legs
+pose|sheer black tights and crossed knees|black pantyhose under a skirt while seated|dark nylon stockings covering thighs and knees|transparent black tights while sitting|a skirt and semi sheer black hose
+noPose|bare legs and crossed knees|bare legs under a skirt while seated|bare legs in the shade|bare skin while sitting|a skirt and bare thighs in a shadow
+layer|short skirt over black tights|black lace tights under a skirt|black stockings beneath the hem of a skirt|black stockings and a skirt|tights and a skirt
+plain|short skirt over leggings|bare skin under a skirt|a dark shadow beneath the hem of a skirt|leggings and a top|boots and black trousers
+heels|high heels|women shoes with high heels|high heeled pumps and stiletto shoes|high heels on the feet|dress shoes with a narrow high heel
+flat|flat shoes|low heels|flat pumps|sandals and flat shoes|open toe slippers with no heel
+trainers|sports sneakers|running shoes|athletic trainers|white lace up sneakers|basketball shoes
+mesh|fishnet stockings|black fishnet tights|large diamond fishnets|black net pantyhose|diamond pattern nylon stockings|open mesh stockings|fishnet leggings|fishnet tights under a skirt
+fine|sheer tights|thin black stockings|opaque black pantyhose|plain black hosiery|dark tights|opaque dark stockings|a pair of nude tights
+lace|lace patterned fabric|a patterned skirt|a polka dot dress|a crisscross pattern on fabric|straps across legs|a fishnet top
+elastic|black tights covering the toes and feet|a woman in a skirt with tights|semi transparent black pantyhose|a short dress with black pantyhose|a dress with thin black sheer socks|barely visible skin underneath sheer black tights
+legs|black leggings with a t-shirt|skin tight black pants|a pair of black leather leggings|black pants together with shoes|dark full length trousers|a pair of black trousers
+bend|a woman sitting with her legs curled up in black tights|a woman wearing pantyhose lying on her side|a person in stockings over the knees with a skirt sitting on the ground|a sitting woman with tights over her feet|a woman resting with her knees up in sheer dark tights
+bendAlt|a woman sitting with her legs in leggings|a person wearing trousers sitting down|a woman sitting in a dress with bare legs|a person in jeans lying on the couch|a person wearing boots sitting down|black yoga pants
+slip|a figure skating performance|figure skating on ice|a pairs skating performance|figure skaters in sports outfits|a skater wearing ice skates
+cup|a person with a mug|a cup of coffee|drinking tea|a coffee cup on a table|a woman sitting with a cup
+mealPlus|a person with a plate of food|a full tray of food|a shared meal|a plate of food in front of a person|a restaurant meal|a group of people eating food
+*walking|a woman walking a dog|a dog playing on the grass|a pet dog outdoors with someone|a small dog running after its owner|a dog in a sweater with a person
+*pedestrians|a person standing on the grass|people in a park|someone wearing a sweater|a woman holding a bag|people walking outside together
+*highshaft|knee boots worn by a woman|over the knee boots worn with a dress|a person wearing tall black leather boots|a singer wearing knee high boots|a woman in boots that go up to her knees|high heeled boots with a long shaft|tall boots over pants|a group of women in knee-high boots
+*lowshaft|a person in black jeans and ankle boots|a woman wearing black tights with ankle boots|a woman in high heeled pumps|short ankle boots worn with a dress|a woman wearing dark hose and short boots|a woman wearing black tights and flats|a singer wearing sneakers|a woman in knee high socks with shoes
+*buttons|a woman in a white shirt with a collar|a woman in a white button down blouse|a white dress shirt with a collar|a white shirt with buttons down the front|women wearing white shirts
+*blouseAlt|a white t shirt|a white jacket or suit|a sleeveless white dress|a woman in a white top without buttons|a woman in a black button up shirt|a striped shirt
+*check|a plaid pleated short skirt|a checkered pleated skirt with black tights|a flared skirt with narrow pleats|a red plaid skirt|a uniform skirt with many pleats|a woman wearing a pleated miniskirt|a folded pleated short skirt
+*smooth|a plain tight short skirt|a straight pencil skirt without pleats|an ordinary dress with a flared hem|plain shorts|black pants|an unpleated mini skirt
+*separate|a woman wearing a short fitted skirt with a contrasting top|a blouse and pencil skirt worn together|short plaid skirt and sweater|a slim short skirt above the knees|a high-waisted skirt and blouse
+*same|a one-piece dress worn with tights|a dark mini dress|a long t-shirt|a long coat or jacket|a sweater dress|a one piece outfit
+*patternSocks|a woman seated in black polka dot patterned sheer tights|women in black polka dot tights|thin black nylons with small black dots|translucent black tights with black spots|black lace patterned hosiery
+*dotAlt|a polka dot dress with bare legs|an animal print on a skirt|a woman in colorful printed leggings|a polka dot shirt|a black dress with an intricate lace pattern
+*sockFine|a woman wearing thin nylon stockings on her legs|a short skirt with hosiery covering the legs|sheer hosiery on legs|a pair of sheer tights worn by a woman|a dancer wearing tights
+*sockOff|a woman in a short dress with bare legs and heels|a skirt and bare legs and shoes|a short skirt and bare legs on the red carpet|bare legs visible below a dress|shadows on uncovered legs
+*drape|a long evening dress covering legs down to the floor|a long dress with a train|a woman wearing a full length gown|a maxi skirt covering the legs
+*drapeShort|a short dress with visible legs|a mini skirt showing tights|a woman in a knee length dress with shoes|a short dress with a slit
+*ceremony|a woman in a sparkling cocktail dress|an evening gown at an award event|a designer evening gown|a cocktail dress at a formal event|a woman in an elegant evening dress
+*dressDown|a woman in a work suit|a casual sundress|a blouse or shirt|a business suit for women|a dance costume|a casual look in the street
+*lapels|a blazer with lapels|a jacket over a blouse|a woman in a trouser suit with a blazer|a woman in a dark suit jacket|a lady in a tailored suit
+*noSleeve|a woman wearing a sleeveless top|a bare shoulder dress|a sleeveless gown|a sleeveless vest|a strapless dress
+*sleeve|a woman wearing a shirt with sleeves|a dress covering the shoulders|a top with shoulder seams|a jacket with sleeves|a short sleeve t-shirt
+*fitUpper|a fitted long sleeve jersey top|a woman wearing a fitted bodycon top|a tight t shirt tucked in at the waist|a fitted crop top|a close fitting shirt made of stretch fabric
+*relaxed|a woman in a loose sweater|a loose fit blouse with soft folds|an oversized tee shirt|a baggy shirt|a jacket with lapels
+*highPump|a woman in black high heeled shoes with ankle straps|high heels worn with a dress|high heeled leather pumps|a pair of stiletto shoes
+*lowPump|a woman wearing flat black shoes|boots with flat soles|a woman wearing boots|bare feet|sneakers|ballet flats
+*cropFit|a fitted stretch crop top worn with a separate skirt|a close fitting sleeveless top above a visible midriff|a short fitted black dance top with a high waist skirt|an outfit with a form fitting cropped shirt|a bodycon crop top
+*cropAlt|a loose blouse with a skirt|a loose knit sweater over a skirt|a boxy shirt exposing the waist|a short one piece dress|a draped dress
+*baseFit|fitted tank top underneath an open shirt|a snug sleeveless inner top with a cardigan|a close fitting top under an unbuttoned jacket|an outfit with a fitted camisole under a light blouse|a tight t-shirt beneath an open jacket
+*baseAlt|a flowing blouse with long sleeves|a loose blazer over a baggy shirt|a woman wearing a buttoned up shirt|a formal jacket and shirt with a collar|a coat over a dress
+*splitLook|a matching two piece outfit with a bare waist|a visible band of midriff between a shirt and a skirt|the waistband of a skirt below a crop top|a two piece outfit with a tight crop top
+*onePiece|a chinese cheongsam dress|a traditional qipao dress|a tight continuous one piece dress|a dress with a mandarin collar and a diagonal opening
+*asanas|a woman in a balancing yoga posture|a yoga asana on a mat|vrksasana tree pose in yoga|a photo of a yoga lesson|a warrior yoga pose
+*racket|a tennis player on a court|returning a ball with a racket|playing tennis|a tennis player with a racket
+*ballet|an adult woman in a ballet class|ballet rehearsal in a dance studio|a ballet dancer wearing tights
+*tankHem|a tank top covering the hips over a pair of tights|a baggy T-shirt covering the hips over tights|a dancer in a sleeveless tunic|long tank top
+*skirtHem|a short skirt over dark tights|a ruffled miniskirt with dark stockings|a pleated skirt above black tights|an A-line skirt over stockings
+*plainLeg|a barefoot female athlete wearing black shorts|a barefoot person bending over with bare legs|a person in short shorts doing a yoga pose
+*nylonLeg|a dancer in translucent black tights|legs covered by black pantyhose|a dance outfit with sheer stockings
+*weights|a woman performing an overhead barbell press in a gym|a woman lifting a heavy barbell above her head|a woman with weights in both hands in a gym|strength training with weights
+*groupExercise|a yoga class|a group practising yoga on mats|people in a yoga studio|a yoga session outdoors
+*groupDance|people doing dance choreography|dancers rehearsing|people dancing with a stage backdrop|a dance performance
+*handTask|a close up of a pair of hands making things on a table|a person kneading dough|a close up of hands using tools on a worktop|a person demonstrating a craft project|hands shaping something at a table|someone holding a small object between their fingers
+*clothFrame|a miniskirt on display|a short pleated skirt|a woman posing wearing a miniskirt|a picture of a short skirt|a person wearing a dress with shoes|a person showing their fashionable outfit|a pair of high heel shoes
+*clothSit|knees covered with sheer black nylon under a skirt|texture of dark translucent stockings under a short skirt|a woman crossing her legs with a skirt and pantyhose|black stockings on crossed legs
+*clothSitNo|a woman sitting down with bare legs|a woman in black pants sitting down|a woman sitting with bare knees and a short skirt|a woman with crossed legs wearing leather boots
+*costumeSheer|a group of dancers wearing black tights and leotards|dancers in black pantyhose on a stage|black stockings under shorts on stage|people wearing black hosiery
+*costumeBare|performers with bare legs on stage|a group of dancers wearing pants|people in black jeans on stage|people in shorts and bare legs
+*socksLeg|a skirt with dark translucent pantyhose|the legs under a skirt are covered in thin black nylon|the faint black color of thin tights|a short skirt and black tights outfit
+*socksNegative|bare legs below the hem of a skirt|a skirt and socks with bare thighs|blue jeans under a top|a woman with bare thighs wearing tall boots|a woman in yoga pants
+*knit|sheer black nylon stretched over a leg|thin black pantyhose fabric on legs|black tights that show the skin underneath
+*knitAlt|bare skin on legs|tanned legs|glossy leather pants|denim or woven pants|thick black sports leggings
+*cut|a headshot of a person|a close up of a face with no legs in view|close portrait of two people from the shoulders up|a cropped view of the upper body without legs
+*fromHead|a full length view of an outfit showing the legs|a photo of a person sitting down showing their knees|a close up of legs and shoes
+*throw|a person wrapped in a blanket sitting on cushions|a heavy patterned blanket draped over a chair|a cushion placed over a person's lap|a large woven throw covering the waist
+*skirtPanel|a pleated mini skirt with a waistband|a short dress with a hem above the knee|a flared skirt worn below a belt
+*hotPants|black shorts with bare thighs|a short pair of hot pants|high waisted black shorts with a crop top|dancers in shorts and knee boots
+*skirtLine|a short skirt with a visible hem|a plaid pleated skirt|dancers in miniskirts
+*platform|a woman in tall platform boots with bare thighs|dancers in high boots and shorts|a pair of leather boots worn without stockings|over the knee boots with bare thighs
+*overLeg|a woman wearing sheer black tights under a pair of boots|boots worn over dark nylon leggings|black tights visible above boots
+*longHair|hair falling below the shoulders|a woman with long hair
+*shortHair|a person with short hair|a person wearing a hat
+*thinHose|the legs in sheer pantyhose with reinforced toe|a thin layer of nylon fabric covering a woman's legs|a woman in black sheer tights sitting with her legs crossed|crossed legs with translucent tights
+*bareSeat|a woman with bare legs and feet|a woman in opaque trousers sitting on a couch|bare legs and ankles with no socks
+*drapeHose|a photographic closeup of a person wearing sheer stockings|a person wearing dark see through pantyhose with legs crossed|toes visible through sheer tights
+*drapeNo|a photo of trousers or leggings on a person's legs|a close up of bare toes and bare legs|a photo of cushioned fabric
+*mirrorSnap|a cell phone visibly held in front of a mirror|a mirror reflection of a smartphone in a person's hand while taking a selfie|a woman taking a mirror selfie with a phone
+*notMirror|a woman posing in a video|a person looking at the camera|a fashion model in an outfit|a woman standing in a room|a person looking at the photographer
+*handset|the back of a mobile phone with a camera module held in front of someone's face|a person holding a smartphone upright to take a photo|a rectangular cell phone in the hand reflected by a mirror
+*handsFree|the person is posing with both hands empty|a woman making gestures with her fingers in front of the camera|a woman doing a hand dance|a closeup of a person talking to the camera
+*strengthRoom|gym equipment in the background of a portrait|a row of dumbbells and weight benches|a woman posing in front of fitness machines in a gym
+*studioRoom|a dance practice room with mirrors|a room with furniture|a concert stage|a studio with tripods and cameras
+*footProduct|a pair of tall boots on display|two tall leather boots by themselves|knee boots with long visible shafts|a photo of long boots on a shelf
+*shortProduct|ankle boots and shoes on display|a pair of shoes with heels|a man's shoes|a woman wearing tights and a skirt
+*shaftBoot|knee-high leather boots worn over the pants|women with tall boots up to the knees|a person in thigh-high boots|long suede boots
+*opaqueShoe|wearing opaque tights with shoes|a person wearing black tights and pumps|a woman wearing opaque tights and ankle boots|a fashion model in a skirt and black stockings
+*ruralPark|a lawn in a park|a woman on the grass|a garden with grass and trees in the background|a woman on a sofa
+*streetFrame|a person posing in public on an urban street|a sidewalk with parked cars|a woman standing on the street in the city
+*stageBoot|an adult in tall performance boots with clearly raised boot shafts|concert costume with high boots ending around the knee|white or black go-go boots reaching the knees|a tall pair of boots covering the calves beneath a short skirt
+*stageShoe|a performer wearing low shoes or ankle boots|a short dress with dancing shoes and exposed calves|opaque black leggings and a pair of shoes|knee length socks worn with shoes
+*lycra|wearing opaque athletic leggings with a waistband in a dance rehearsal|ballet training in a leotard with leggings|opaque stretch dancewear in a studio
+*hosieryLook|sheer nylon tights worn with a skirt|a dress with translucent stockings|black fine hosiery with a fashion outfit
+*topCrop|the focus is a crop top and its straps|a close view of a shirt or jacket above the waist|a fashion collage showing a top in detail
+*legCrop|stockings visibly extending down two legs|a trouser or tights outfit showing legs from the knees down|a person sitting with the legs clearly visible
+*frayedShorts|high waisted cut off denim shorts|the back of a pair of frayed black shorts|a pair of denim hot pants with two short legs
+*otherBottom|a straight hem mini skirt|a short fitted dress|cropped pants covering the legs|trousers tucked into boots
+*glossPants|shiny vinyl leggings with a visible waistband|tight black leather trousers reflecting light|opaque stretch pants with a smooth shiny surface
+*softHose|sheer black hosiery worn below a skirt|a dancer in black nylon tights under shorts|fine mesh tights with visible toes
+*cutSuit|a formal two piece business suit with lapels|a person wearing a matching suit jacket and pants
+*cutCasual|a person in a track jacket|a casual cropped sweatshirt and a pair of shorts|a leotard and dance pants
+*classicRobe|Chinese hanfu with long draping sleeves and a crossed collar|traditional long flowing Chinese robes
+*modernWear|a modern streetwear outfit|a cropped jacket with a short skirt|sporty street clothes
+*darkRim|a pair of glasses with a thick black frame|large black sunglasses on a face
+*noRim|frameless spectacles with clear lenses|thin eyeglasses with transparent rims
+*studio|a fashion collage in front of a solid studio backdrop|a person posing in a studio with a plain background
+*cityView|an outfit photo on a street with buildings behind|a person standing outdoors on a sidewalk
+*woolSock|ribbed woolen tights with a visible knit texture|legs in thick colorful woven knee socks|patterned socks knitted with a diamond motif
+*fineBlack|legs in finely woven thin black hosiery|dark sheer tights with skin tone showing through the nylon|black translucent pantyhose under a skirt
+*costumeBody|a dancer wearing a leotard and tights|a stage costume with high cut leg openings|a performer in tight dance shorts
+*pleatedMini|a pleated short flared skirt on a dancer|a mini skirt with an obvious hemline above the knee|a short pleated plaid skirt

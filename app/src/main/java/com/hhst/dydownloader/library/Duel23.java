@@ -20,9 +20,15 @@ final class Duel23 {
       var q=new Quote23(service);
       if(preview){
         guard.check();
-        quotes.add(q.quote(0,false,true,ids));
+        var offer=q.quote(0,false,true,ids);
+        if(ids.size()==1)offer.put("approval",q.comparison(ids.get(0),(double)offer.get("upper")));
+        quotes.add(offer);
       }else{
         if(!ai.enabled()||!service.prefs.contains("sealed")||!q.parameters().equals(call.argument(provider+"Params")))throw new AiLibrary.Halt("请启用当前服务，核对密钥并重新报价");
+        service.comparisonConsent=call.argument(provider+"Approval");
+        if(service.comparisonConsent==null||!(call.argument(provider+"Upper") instanceof Number upper))
+          throw new AiLibrary.Halt("请重新报价");
+        service.comparisonLimit=upper.doubleValue();
         service.batchScope=trial;
       }
       services.add(service);

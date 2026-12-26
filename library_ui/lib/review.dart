@@ -51,6 +51,14 @@ List<Widget> _evidence(
     ),
 ];
 
+Future<bool> _checkLibraryLock(BuildContext c,Store store)async{
+  Future<bool> locked()async=>_map(await Store.call('previewSettings'))['lock']==true;
+  if(await locked())return true;
+  if(!c.mounted||!await _confirmCopy(c,store,'先开启应用锁','受限标签与内容分级需要应用锁保护。普通整理不受影响，作品文件不会移动。','前往设置')||!c.mounted)return false;
+  await pushLibraryPage<void>(c,PreviewSettings(store));
+  return locked();
+}
+
 class _ReviewPage extends StatefulWidget {
   const _ReviewPage(this.store);
   final Store store;
@@ -84,13 +92,14 @@ class _RulesState extends State<_ReviewPage> {
   }
 
   Future<void> change(String action, Object value, [String key = '']) async {
+    if(action=='mature'&&value==true&&(!await _checkLibraryLock(context,store)||!mounted))return;
     final msg = await _ai(action, {'value': value, 'key': key});
     if (!mounted) return;
     if (msg != '已更新') {
       await _report(context, store, msg);
       return;
     }
-    store.changes.value = {'groups'};
+    store.changes.value = {'groups','ai_hit','learning','policy'};
     load();
   }
 
@@ -134,13 +143,15 @@ class _RulesState extends State<_ReviewPage> {
         c,
         store,
         {
-          for (final v in ['智能', '经济', '均衡', '高精度']) v: v,
+          for (final v in ['智能', '经济', '均衡', '高精度', '四帧']) v: v,
         },
         label(info, 'profile', '均衡'),
         (v) => change('precision', v),
       ),
       const Text('只影响后续分析。每批最多 6 张，长视频可能分批收费。预览与风格只作建议，受限风格须逐件核实。'),
-      const Text('11 秒视频 · 经济最多 4 帧，均衡 8 帧，高精度 12 帧，智能按片长和场景去重，长视频约束采样上限。'),
+      Text(label(info, 'profile', '均衡') == '四帧'
+          ? '每段视频至多 4 帧。优先保留清晰画面并兼顾时间覆盖与画面差异，重复帧不会补足。照片按实际张数，图集不作为连续动作。'
+          : '11 秒视频经济最多 4 帧，均衡 8 帧，高精度 12 帧。智能随片长调整，四帧档固定上限。'),
       _jump('按当前档位估价', () => pushLibraryPage<void>(c, _QuotePage(store))),
       const Text('观察重点 · 优先说明，不放宽证据要求'),
       Wrap(
@@ -167,8 +178,8 @@ class _RulesState extends State<_ReviewPage> {
             ),
         ],
       ),
-      _jump('存储与应用锁', () => pushLibraryPage<void>(c, PreviewSettings(store))),
-      for (final e in {'learn': '从人工纠正学习', 'mature': '受限风格复核'}.entries)
+      _jump('存储与应用锁', () async {await pushLibraryPage<void>(c, PreviewSettings(store));if(mounted)load();}),
+      for (final e in {'learn': '从人工纠正学习', 'mature': '受限标签与内容分级'}.entries)
         _panel(
           c,
           LibraryRow(
@@ -176,7 +187,7 @@ class _RulesState extends State<_ReviewPage> {
             subtitle: Text(
               e.key == 'learn'
                   ? '明确授权的正反例只在手机上使用，不增加请求。'
-                  : '需媒体库锁和可靠成年依据。限制展示 仅为本机内容分级。',
+                  : '开启后可查看受保护的词库。实际复核仍需逐件提供可靠依据。限制展示 仅为手动内容分级，不会移动文件或推断年龄。',
             ),
             trailing: _jump(
               settings[e.key] == true ? '已开' : '关闭',
@@ -198,7 +209,7 @@ class _RulesState extends State<_ReviewPage> {
               c,
               store,
               '清除本地学习',
-              '保留作品、标签、人工纠正和私人偏好。',
+              '清空训练、留验样本、成绩和个人预测。保留作品、标签、人工纠正和私人偏好。',
               '清除',
             ) &&
             mounted)

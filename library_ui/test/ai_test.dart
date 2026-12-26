@@ -22,6 +22,7 @@ void main() {
             : Brightness.light;
         addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
         var provider = 'OpenAI';
+        var precision = '均衡';
         final requests = <String>[];
         messenger.setMockMethodCallHandler(Store.channel, (call) async {
           if (call.method == 'aiSettings')
@@ -30,9 +31,13 @@ void main() {
               'hasKey': provider == 'OpenAI',
               'model': provider == 'OpenAI' ? 'gpt-6-luna' : 'deepseek-flash',
             };
+          if (call.method == 'ruleInfo') return {'profile': precision};
           if (call.method == 'previewSettings')
             return {'mode': 2, 'quality': 78, 'count': 4, 'bytes': 8192};
           if (call.method == 'aiAction') {
+            if (call.arguments['action'] == 'precision') {
+              precision = call.arguments['value'];
+            }
             requests.add(call.arguments['action']);
             if (call.arguments['action'] == 'switch')
               provider = call.arguments['value'];
@@ -93,6 +98,19 @@ void main() {
         );
         await t.pumpAndSettle();
         expect(t.takeException(), isNull);
+        await t.pumpWidget(const prism.PrismApp());
+        await t.pumpWidget(app(AiPage(store, panel: '高级设置')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('标签规则与抽帧').hitTestable());
+        await t.pumpAndSettle();
+        await t.tap(find.text('四帧').hitTestable());
+        await t.pumpAndSettle();
+        expect(precision, '四帧');
+        expect(requests.last, 'precision');
+        expect(find.textContaining('重复帧不会补足'), findsOneWidget);
+        expect(t.takeException(), isNull);
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
         await t.pumpWidget(const prism.PrismApp());
         await t.pumpWidget(app(PreviewSettings(store)));
         await t.pumpAndSettle();

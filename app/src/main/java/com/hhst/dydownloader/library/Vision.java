@@ -97,7 +97,7 @@ final class Vision {
     }
     return json.createObjectNode().put("summary",ok?"通过 · 左蓝圆、右红色正方形":"未通过 · 图形、位置或颜色与测试图不符");
   }
-  private static ObjectNode imageRequest(String model,String instructions,JsonNode schema,String name,
+  static ObjectNode imageRequest(String model,String instructions,JsonNode schema,String name,
                                          String question,ArrayNode frames,List<String> jpeg){
     require(!frames.isEmpty()&&frames.size()==jpeg.size());
     var body=json.createObjectNode().put("model",model).put("store",false).put("max_output_tokens",MAX_OUT);
@@ -106,13 +106,14 @@ final class Vision {
     body.putObject("text").putObject("format").put("type","json_schema").put("name",name)
         .put("strict",true).set("schema",schema);
     body.put("instructions",instructions);
+    boolean observe="doufusion_visual_v241".equals(name);
     var input=body.putArray("input").addObject().put("role","user").putArray("content");
     input.addObject().put("type","input_text").put("text",question);
     for(int i=0;i<jpeg.size();i++){
       var f=frames.get(i);
-      input.addObject().put("type","input_text").put("text","id="+f.path("id").asText()+" slot="+f.path("slot").asInt()
+      input.addObject().put("type","input_text").put("text",observe?"F"+(i+1):"id="+f.path("id").asText()+" slot="+f.path("slot").asInt()
           +" timeMs≈"+f.path("timeMs").asLong());
-      input.addObject().put("type","input_image").put("detail","low").put("image_url","data:image/jpeg;base64,"+jpeg.get(i));
+      input.addObject().put("type","input_image").put("detail",observe?"high":"low").put("image_url","data:image/jpeg;base64,"+jpeg.get(i));
     }
     return body;
   }
@@ -159,6 +160,7 @@ final class Vision {
     if(code==429)return "insufficient_quota".equals(result.path("error").path("code").asText())?"余额或额度不足":"限流";
     if(code==400||code==422)return "模型参数或画面不受支持";
     if(code!=200)return "服务异常 HTTP "+code;
+    if(!trusted(result)||result.hasNonNull("error"))return "响应来源或结构冲突";
     if(result.has("choices")){
       var choice=result.at("/choices/0");
       if(!choice.at("/message/refusal").asText("").isBlank())return "模型拒绝";
@@ -177,14 +179,28 @@ final class Vision {
       default -> "响应异常";
     };
   }
+  // A vendor envelope must have one source. Never append a tool result,
+  // a private reasoning section or echoed user input to a model answer.
+  static boolean trusted(JsonNode result){
+    if(result==null||!result.isObject()||result.has("choices")&&result.has("output"))return false;
+    if(result.has("choices")){
+      var choices=result.path("choices");
+      return choices.isArray()&&choices.size()==1&&"assistant".equals(choices.at("/0/message/role").asText("assistant"));
+    }
+    for(var item:result.path("output"))
+      if(message(item)&&!"assistant".equals(item.path("role").asText("assistant")))return false;
+    return true;
+  }
+  static boolean message(JsonNode item){return "message".equals(item.path("type").asText("message"));}
   static String content(JsonNode result){
+    if(!trusted(result))return "";
     StringBuilder text=new StringBuilder();
     if(result.has("choices")){
       var content=result.at("/choices/0/message/content");
       if(content.isObject())return content.toString();
       if(content.isTextual())text.append(content.textValue());
       else for(var part:content)if("text".equals(part.path("type").asText()))text.append(part.path("text").asText());
-    }else for(var o:result.path("output"))for(var c:o.path("content"))
+    }else for(var o:result.path("output"))if(message(o))for(var c:o.path("content"))
       if("output_text".equals(c.path("type").asText()))text.append(c.path("text").asText());
     return text.toString();
   }

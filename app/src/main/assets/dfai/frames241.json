@@ -1,0 +1,742 @@
+{
+  "type": "object",
+  "properties": {
+    "result": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "features": {
+              "type": "object",
+              "properties": {
+                "上衣类型": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "T恤",
+                        "衬衫",
+                        "针织衫",
+                        "卫衣",
+                        "背心",
+                        "吊带",
+                        "无肩带上衣",
+                        "西装",
+                        "外套",
+                        "连衣裙",
+                        "连体衣",
+                        "运动上衣",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "贴合程度": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "宽松",
+                        "修身",
+                        "紧身",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "领口高度": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "高领",
+                        "圆领",
+                        "低领",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "上衣轮廓清晰度": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "明显",
+                        "一般",
+                        "不明显",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "下装类型": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "短裙",
+                        "长裙",
+                        "短裤",
+                        "长裤",
+                        "紧身裤",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "腿部覆盖": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "光腿",
+                        "肉色丝袜",
+                        "黑丝",
+                        "其他颜色丝袜",
+                        "长裤遮挡",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "鞋类": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "高跟鞋",
+                        "平底鞋",
+                        "靴子",
+                        "运动鞋",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "露肤部位": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "肩",
+                          "锁骨",
+                          "腰腹",
+                          "大腿",
+                          "小腿",
+                          "无",
+                          "看不清"
+                        ]
+                      },
+                      "minItems": 1,
+                      "maxItems": 5
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "姿势": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "站直",
+                        "扭胯",
+                        "拱腰",
+                        "侧身回头",
+                        "跪姿",
+                        "坐姿",
+                        "舞蹈动作",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "眼神": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "直视镜头",
+                        "斜视镜头",
+                        "不看镜头",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "表情": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "平静",
+                        "微笑",
+                        "咬唇",
+                        "张嘴",
+                        "嘟嘴",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "发型": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "长发",
+                        "短发",
+                        "马尾",
+                        "盘发",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "发色": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "黑色",
+                        "棕色",
+                        "金色",
+                        "红色",
+                        "灰白色",
+                        "彩色",
+                        "多色",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "是否戴眼镜": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "是",
+                        "否",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "镜头景别": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "全身",
+                        "半身",
+                        "上半身特写",
+                        "腿部特写",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "角度": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "平视",
+                        "俯拍",
+                        "仰拍",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "场景": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "室内",
+                        "户外",
+                        "舞台",
+                        "健身房",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "画面中人数": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "enum": [
+                            0,
+                            1,
+                            2,
+                            3,
+                            4
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "5人及以上",
+                            "看不清"
+                          ]
+                        }
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "主体一致性": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "单一主体",
+                        "多人主角明确",
+                        "多人主角不明",
+                        "无人",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "可见发长": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "长发",
+                        "短发",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "鞋跟": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "高跟",
+                        "非高跟",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "动作序列": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "手势舞",
+                        "舞蹈",
+                        "日常动作",
+                        "运动训练",
+                        "静态摆姿",
+                        "其他",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "穿搭展示线索": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "转身展示",
+                        "展示服饰细节",
+                        "多角度展示",
+                        "无",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "食物画面": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "正餐",
+                        "甜点",
+                        "水果",
+                        "其他食物",
+                        "无",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                },
+                "进食动作": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "enum": [
+                        "入口可见",
+                        "未见入口",
+                        "看不清"
+                      ]
+                    },
+                    "confidence": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "confidence"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "上衣类型",
+                "贴合程度",
+                "领口高度",
+                "上衣轮廓清晰度",
+                "下装类型",
+                "腿部覆盖",
+                "鞋类",
+                "露肤部位",
+                "姿势",
+                "眼神",
+                "表情",
+                "发型",
+                "发色",
+                "是否戴眼镜",
+                "镜头景别",
+                "角度",
+                "场景",
+                "画面中人数",
+                "主体一致性",
+                "可见发长",
+                "鞋跟",
+                "动作序列",
+                "穿搭展示线索",
+                "食物画面",
+                "进食动作"
+              ]
+            },
+            "evidence": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "features",
+            "evidence"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "skip": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "age_uncertain"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "skip",
+            "reason"
+          ]
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "result"
+  ]
+}

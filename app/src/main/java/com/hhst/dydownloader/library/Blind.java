@@ -90,15 +90,22 @@ final class Blind {
     }
     if("run".equals(op)){
       if(index.value("SELECT count(*) FROM ai_trial WHERE labels IS NULL")>0)throw new AiLibrary.Halt("请先完成固定清单的盲标");
-      if(!ai.enabled()||!ai.version().equals(call.argument("version")))throw new AiLibrary.Halt("请先启用并核对当前模型");
+      if(!ai.enabled()||!new Quote23(ai).parameters().equals(call.argument("version")))throw new AiLibrary.Halt("请先启用并核对当前模型");
       var services=new ArrayList<>(List.of(ai));
       if(Boolean.TRUE.equals(call.argument("both"))){
         var other=new AiLibrary(ai.context,ai.deep?AiLibrary.OPEN:AiLibrary.DS);
-        if(!other.prefs.contains("sealed")||!other.version().equals(call.argument("other")))throw new AiLibrary.Halt("请核对另一服务的模型和密钥");
+        if(!other.prefs.contains("sealed")||!new Quote23(other).parameters().equals(call.argument("other")))throw new AiLibrary.Halt("请核对另一服务的模型和密钥");
         services.add(other);
       }
       var selected=index.rows("SELECT * FROM ai_trial WHERE code=?",code);
       if(selected.size()!=1)throw new AiLibrary.Halt("样本已变更");
+      for(var service:services){
+        var quote=new Quote23(service);
+        synchronized(AiLibrary.LOCK){
+          if(!quote.parameters().equals(call.argument(service==ai?"version":"other")))throw new AiLibrary.Halt("配置已修改");
+          service.comparisonConsent=quote.comparison((long)selected.get(0).get("work"),service.comparisonLimit);
+        }
+      }
       run(selected.get(0),services);
     }
     var rows=list();
@@ -112,7 +119,7 @@ final class Blind {
       if("{}".equals(row.get("results")))row.remove("results");
     }
     var other=new AiLibrary(ai.context,ai.deep?AiLibrary.OPEN:AiLibrary.DS);
-    return Map.of("rows",rows,"gaps",gaps,"version",ai.version(),"other",other.version());
+    return Map.of("rows",rows,"gaps",gaps,"version",new Quote23(ai).parameters(),"other",new Quote23(other).parameters());
   }
   static boolean scored(JsonNode r){return Set.of("visual","sequence","style").contains(r.path("mode").asText());}
   void run(Map<String,Object> row,List<AiLibrary> targets)throws IOException{
@@ -128,51 +135,17 @@ final class Blind {
       int count,bytes;
       void add(com.hhst.dydownloader.db.ResourceEntity r,int slot,long ms,String track,byte[] jpeg)throws IOException{
         int length=4*((jpeg.length+2)/3);
-        if(Quote23.split(images.size(),bytes+length,frames.path(0).path("track").asText(),track))flush();
+        if(Quote23.split(images.size(),bytes+length,frames.path(0).path("track").asText(),track))flush(false);
         Local23.sample(sample,jpeg);
         frames.addObject().put("id","f"+(++count)).put("item",r.id).put("slot",slot).put("timeMs",ms).put("track",track);
         images.add(Base64.getEncoder().encodeToString(jpeg));bytes+=length;
       }
-      void flush()throws IOException{
-        if(images.isEmpty())return;
-        for(var target:targets){
-          guard.check();
-          target.compareWork=work;
-          var entry=(ObjectNode)result.get(target.version());
-          if(entry==null)throw new AiLibrary.Halt("配置已修改");
-          long start=System.nanoTime();
-          try{
-            var out=target.submit(frames,images,false,epoch,0,0,ai);
-            var batch=entry.withArray("usage").addObject();
-            for(String k:List.of("actual","amount","input","output","cached"))batch.set(k,out.path(k));
-            entry.put("cost",entry.path("cost").asDouble()+out.path("amount").asDouble());
-            if(out.has("partial"))entry.put("partial",true);
-            for(var name:out.path("raw"))entry.withArray("raw").add(name);
-            for(var h:out.path("hits")){
-              entry.withArray("hits").add(h);
-              String tag=h.get("tag").asText();
-              if(!h.path("candidate").asBoolean())entry.withArray("auto").add(tag);
-              entry.withArray("points").addObject().put("tag",tag).put("slot",h.path("slot").asInt()).put("ms",h.path("timeMs").asLong());
-            }
-          }catch(AiLibrary.Halt e){
-            entry.put("status",e.getMessage().equals("模型拒绝")?"refused":e.getMessage().equals(AiIndex.UNKNOWN)?"unknown":"error");
-            throw e;
-          }finally{entry.put("ms",entry.path("ms").asLong()+(System.nanoTime()-start)/1000000);}
-        }
-        images.clear();frames.removeAll();bytes=0;
+      void bill(ObjectNode entry,JsonNode out){
+        var batch=entry.withArray("usage").addObject();
+        for(String k:List.of("actual","amount","input","output","cached"))batch.set(k,out.path(k));
+        entry.put("cost",entry.path("cost").asDouble()+out.path("amount").asDouble());
       }
-    }
-    for(var target:targets){
-      var old=result.path(target.version());
-      var entry=result.putObject(target.version()).put("status","unknown").put("currency",target.deep?"CNY":"USD");
-      if(old.path("status").asText().equals("ok"))entry.set("previous",old.path("raw"));
-    }
-    var comp=new Comparison();
-    try{
-      AiFrames.collect(ai,work,ai.precision(),false,guard,comp::add);
-      comp.flush();
-      for(var target:targets){
-        var entry=(ObjectNode)result.get(target.version());
+      void finish(ObjectNode entry)throws IOException{
         entry.set("palette",sample.path("palette"));
         var local=new Local23(ai).suggest(work,Local23.vector(entry),false,true);
         entry.remove("palette");
@@ -185,8 +158,48 @@ final class Blind {
         entry.set("personal",json.valueToTree(combined));
         entry.put("status",entry.path("partial").asBoolean()?"partial":"ok");
       }
+      void flush(boolean last)throws IOException{
+        if(images.isEmpty())return;
+        for(var target:targets){
+          guard.check();
+          target.compareWork=work;
+          var entry=(ObjectNode)result.get(target.version());
+          if(entry==null)throw new AiLibrary.Halt("配置已修改");
+          long start=System.nanoTime();
+          try{
+            var out=target.submit(frames,images,false,epoch,0,0,ai);
+            bill(entry,out);
+            if(out.path("partial").asInt()>0||out.path("partial").asBoolean())entry.put("partial",true);
+            for(var name:out.path("raw"))entry.withArray("raw").add(name);
+            for(var h:out.path("hits")){
+              entry.withArray("hits").add(h);
+              String tag=h.get("tag").asText();
+              if(!h.path("candidate").asBoolean())entry.withArray("auto").add(tag);
+              entry.withArray("points").addObject().put("tag",tag).put("slot",h.path("slot").asInt()).put("ms",h.path("timeMs").asLong());
+            }
+            entry.put("status","partial");
+            if(last)finish(entry);
+          }catch(AiLibrary.Halt e){
+            if(e.usage!=null)bill(entry,e.usage);
+            entry.put("status",e.getMessage().equals("模型拒绝")?"refused":e.getMessage().equals(AiIndex.UNKNOWN)?"unknown":"error");
+            throw e;
+          }finally{entry.put("ms",entry.path("ms").asLong()+(System.nanoTime()-start)/1000000);}
+        }
+        images.clear();frames.removeAll();bytes=0;
+      }
+    }
+    for(var target:targets){
+      var old=result.path(target.version());
+      var entry=result.putObject(target.version()).put("status","skipped").put("currency",target.deep?"CNY":"USD");
+      if(old.path("status").asText().equals("ok"))entry.set("previous",old.path("raw"));
+    }
+    var comp=new Comparison();
+    try{
+      AiFrames.collect(ai,work,ai.precision(),false,guard,comp::add);
+      comp.flush(true);
     }finally{
-      if(row.get("trial")!=null){
+      if(ReviewScope.stopped(index,work))row.remove("data");
+      else if(row.get("trial")!=null){
         var body=json.createObjectNode();body.set("results",result);body.set("gold",json.valueToTree(row.get("gold")));
         row.put("data",body);
         index.db.runInTransaction(()->index.write("INSERT OR REPLACE INTO df_compare VALUES(?,?,?,?)",work,row.get("trial"),System.currentTimeMillis(),body.toString()));

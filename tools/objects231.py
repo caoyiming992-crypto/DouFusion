@@ -2,8 +2,8 @@ import numpy as np,onnxruntime as ort,cv2 as cv, json,time,os
 from pathlib import Path
 from PIL import Image, ImageDraw
 P=Path('app/build/offline231/test')
-P.mkdir(exist_ok=True)
-M=Path("app/build/offline231/assets/offline")
+P.mkdir(parents=True,exist_ok=True)
+M=Path(".models/assets/offline")
 opt=ort.SessionOptions();opt.intra_op_num_threads=1
 ss=ort.InferenceSession(str(M/'siglip2.onnx'),opt,providers=['CPUExecutionProvider'])
 words=[];text=[]

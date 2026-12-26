@@ -207,11 +207,12 @@ class _Poster extends StatelessWidget {
     this.hold,
     this.selected = false,
     this.menu,
+    this.wall = false,
   });
   final RowData row;
   final VoidCallback tap;
   final VoidCallback? hold;
-  final bool selected;
+  final bool selected,wall;
   final List<prism.PopupMenuItem>? menu;
   @override
   Widget build(BuildContext c) {
@@ -260,6 +261,9 @@ class _Poster extends StatelessWidget {
       ),
     );
     final title = label(row, 'title', '作品');
+    final words = _strings(row['labels']).toList();
+    final lead = words.isEmpty ? title : words.take(2).join(' · ')+(words.length>2 ? ' +${words.length-2}' : '');
+    final details=[label(row,'author'),label(row,'analysis')].where((v)=>v.isNotEmpty).join(' · ');
     final card = Semantics(
       label: '$title · ${mediaTypes[k] ?? "媒体"} $caption',
       button: true,
@@ -272,6 +276,16 @@ class _Poster extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               Art(number(row, 'id'), coverRef: row['coverRef'] as String?),
+              if(wall)Align(alignment:Alignment.bottomCenter,child:Container(
+                width:double.infinity,
+                decoration:const BoxDecoration(gradient:LinearGradient(
+                  begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[_clear,Color(0xB6000000)])),
+                padding:const EdgeInsets.fromLTRB(10,30,9,9),
+                child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+                  _one(lead,style:prism.AppTextStyle.subheadline.of(c,emphasized:true).copyWith(color:const Color(0xffffffff))),
+                  if(details.isNotEmpty)_caption240(c,details,lines:1,color:const Color(0xefffffff)),
+                ]),
+              )),
               if (selected)
                 ColoredBox(
                   color: _ink(c).primary.withValues(alpha: .46),
@@ -294,11 +308,11 @@ class _Poster extends StatelessWidget {
                   ),
                 ),
               Positioned(
-                bottom: 6,
+                bottom: wall?null:6,top:wall?8:null,
                 right: 5,
                 left: 5,
                 child: Align(
-                  alignment: Alignment.bottomRight,
+                  alignment: wall?Alignment.topLeft:Alignment.bottomRight,
                   child: pill(caption, icon),
                 ),
               ),

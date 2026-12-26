@@ -30,7 +30,7 @@ class AiPage extends StatefulWidget {
 
 class _AiPageState extends State<AiPage> {
   RowData data = {};
-  bool ratesOpen = false;
+  bool ratesOpen = false, billsOpen = false;
   Timer? repaint;
   int loadId = 0;
   void progress() {
@@ -171,7 +171,29 @@ class _AiPageState extends State<AiPage> {
     if (mounted) await refresh();
   }
 
+  static const _retention={'off':'关闭','once':'只留下一次','keep':'保留最近的回答'};
+  Future<void> retention()async{
+    final choice=await _sheet<String>(context,store,(c)=>ListView(padding:const EdgeInsets.all(16),children:[
+      _Top('保留 AI 原文',actions:[_round(c,'关闭',const GlyphIcon(Glyphs.close),()=>Navigator.pop(c))]),
+      const Text('仅在本机加密保存云端最终回答。默认关闭，不存推理过程和请求图片。原文可能包含敏感描述。'),
+      const SizedBox(height:10),
+      _panel(c,Column(children:[
+        for(final e in _retention.entries)
+          LibraryRow(title:Text(e.value),subtitle:Text(switch(e.key){
+            'off'=>'停止保留，已有回答仍按期限清理',
+            'once'=>'仅下一次作品请求，失败也会消耗次数',
+            _=>'至多 7 天或 50 MiB，先到先清理'
+          }),trailing:label(data,'rawMode','off')==e.key?const GlyphIcon(Glyphs.check):null,onTap:()=>Navigator.pop(c,e.key))
+      ])),
+      LibraryRow(title:const Text('清除所有原文'),subtitle:Text('已占用 ${fileSize(number(data,'rawBytes'))} · 保留账目、作品和标签'),
+        onTap:()=>Navigator.pop(c,'delete')),
+    ]));
+    if(!mounted || choice==null)return;
+    if(choice=='delete'&&!await _confirmCopy(context,store,'清除所有回答原文？','将同时清除两家服务的回答正文，清除后不可恢复。','清除'))return;
+    if(mounted)await post('rawMode',{'value':choice});
+  }
   Widget overview(BuildContext c, String unit) {
+    final models={'SigLIP 2 · 通用画面':data['device']==true,'Marqo FashionCLIP · 穿搭':data['outfit']==true,'SegFormer B0 · 衣物区域':data['segment']==true};
     final amount = (_map(data['monthly'])['amount'] as num? ?? 0).toDouble();
     final limit = (data['month'] as num? ?? 0).toDouble();
     String money(double n) =>
@@ -205,8 +227,16 @@ class _AiPageState extends State<AiPage> {
       children: [
         _heading(c,'手机离线整理'),
         _panel(c,Column(children:[
-          item('本地视觉模型',data['device']==true?'SigLIP 2 · 已安装':'检查安装包',tap:()=>_report(c,store,'模型随安装包提供，断网可用。当前缓存 ${number(data,"deviceCount")} 件特征。普通视觉词仅覆盖部分词库，不能判断年龄或私密分级。')),
-          item('自动整理新下载',data['deviceAuto']==true?'本机开启':'已关闭',tap:()=>post('deviceAuto',{'value':data['deviceAuto']!=true})),
+          item('本地视觉模型', models.values.every((v)=>v)?'三项已内置':'检查安装包',
+            tap:()=>_sheet<void>(c,store,(sheet)=>ListView(padding:const EdgeInsets.all(16),children:[
+              _Top('本地视觉模型',actions:[_round(sheet,'关闭',const GlyphIcon(Glyphs.close),()=>Navigator.pop(sheet))]),
+              for(final e in models.entries)
+                LibraryRow(title:Text(e.key),subtitle:Text(e.value?'已随安装包提供':'未找到匹配的模型文件')),
+              Text('离线处理 · 已提取 ${number(data,"deviceCount")} 件特征。组件就绪仅说明资源已安装，实际依据请到作品查看。不会推断年龄和私密分级。'),
+              const SizedBox(height:10),_caption240(c,label(data,'pipeline')),
+            ]))),
+          item('新下载自动打标签',data['active']==true?_modeLabel(label(data,'mode'),provider):'已关闭',
+            tap:()async{await _chooseMode(c,store,data,fromSettings:true);if(mounted)await refresh();}),
           item('跟随词库识别标题',data['title231']==true?'已开启 · 关闭会移除标题依据':'关闭 · 支持别名、自建词和话题',tap:()=>post('title231',{'value':data['title231']!=true})),
           if (data['title231']==true) item('整理已有标题','不发网 · 不计作同画面证据',tap:()=>post('titlesHistory',{})),
           item('分析历史作品','范围与报价',tap:()=>pushLibraryPage<void>(c,_Plan231(store))),
@@ -218,7 +248,7 @@ class _AiPageState extends State<AiPage> {
           c,
           Column(
             children: [
-              toggle('enabled', '开启 AI 智能分析'),
+              toggle('enabled', '授权当前云服务'),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: _segment(
@@ -248,10 +278,10 @@ class _AiPageState extends State<AiPage> {
           Column(
             children: [
               if(provider=='DeepSeek') ...[
-                toggle('duo231','同帧并行 · DeepSeek 与本机'),
-                const Padding(padding:EdgeInsets.fromLTRB(16,0,16,8),child:Text('仅在你已允许的普通云分析时启用。复用相同画面，不额外调用云端。下载忙时本机让行。')),
+                toggle('duo231','仅云任务也做本机对照'),
+                const Padding(padding:EdgeInsets.fromLTRB(16,0,16,8),child:Text('用于普通 DeepSeek 请求的附加对照，不会额外发送。双路自动分析独立保存结果，不依赖此开关。')),
               ],
-              toggle('auto', '云端自动分析新作品'),
+              item('保留 AI 原文',_retention[label(data,'rawMode')]??'关闭',tap:retention),
               item(
                 '我的审美',
                 data['learn'] == true ? '允许学习' : '学习暂停',
@@ -304,6 +334,9 @@ class _AiPageState extends State<AiPage> {
                   ),
                 ),
               ),
+              item('今日预估',money((_map(data['today'])['amount'] as num? ?? 0).toDouble()),tap:()=>open('用量与预算')),
+              item('本月可用预算',money(max(0.0,limit-amount)),tap:()=>open('用量与预算')),
+              item('待核账','${number(_map(data['monthly']),'unknown')} 笔',tap:()=>open('用量与预算')),
               item('高级设置', ''),
             ],
           ),
@@ -352,7 +385,7 @@ class _AiPageState extends State<AiPage> {
                                 ? '密钥 •••••••• · 替换'
                                 : '填写个人 API Key',
                             editKey,
-                            '仅在本机加密保存。Root、注入或设备失陷可能泄露密钥。',
+                            '仅在本机加密保存。Root、注入或设备失陷可能泄露密钥。替换后需重新开启云端并为旧队列重新报价。',
                           ),
                           if (data['hasKey'] == true)
                             confirm(
@@ -424,6 +457,12 @@ class _AiPageState extends State<AiPage> {
                             () => post('audit'),
                             '撤下明确矛盾的模型依据，保留人工标签和原始报告，不联网',
                           ),
+                          if (number(data, 'undoAudit') > 0)
+                            link(
+                              '撤销上次本地复核',
+                              () => post('undoAudit'),
+                              '仅恢复仍对应原作品的依据，不覆盖后来的手动修改',
+                            ),
                           link(
                             '重试明确失败的任务',
                             () => post('retry'),
@@ -436,25 +475,55 @@ class _AiPageState extends State<AiPage> {
                           link('编辑标签、判据与别名', () async {
                             await pushLibraryPage<void>(
                               context,
-                              _Words(store, _map(data['words'])),
+                              _Words(store, _map(data['words']),data['mature']==true),
                             );
                             await refresh();
                           }),
                           confirm(
                             'clear',
                             '清除两家 AI 结果',
-                            '关闭两家服务，保留人工修正、用量账单、原件与收藏。',
+                            '关闭两家服务并移除云分析、原文和对照结果。保留本机分析、人工修正、用量、原件与收藏。',
                           ),
                         ]),
 
                       if (panel == '用量与预算')
                         section('用量与预算 · $currency', [
-                          for (final e in const {
-                            'today': '今日',
-                            'monthly': '本月',
-                            'total': '累计',
-                          }.entries)
-                            usage(e.value, _map(data[e.key]), currency),
+                          for(final span in const {'today':'今日','monthly':'本月'}.entries)
+                            LibraryRow(title:Text('${span.value}预估 $currency${_price(_map(data[span.key])['amount'])}'),
+                              subtitle:Text('可用 $currency${_price(max(0.0,(data[span.key=='today'?'day':'month'] as num? ?? 0)-(_map(data[span.key])['amount'] as num? ?? 0)))} · 待核 ${number(_map(data[span.key]),'unknown')} 笔')),
+                          link(billsOpen ? '收起账目与用量明细' : '账目与用量明细',
+                            () => setState(() => billsOpen = !billsOpen),
+                            '预占已计入预计支出，服务商账单为准'),
+                          LibraryDisclosure(
+                            store:store,
+                            open:billsOpen,
+                            builder:(_)=>Column(children:[
+                              for (final e in const {
+                                'today': '今日',
+                                'monthly': '本月',
+                                'total': '累计',
+                              }.entries)
+                                usage(e.value, _map(data[e.key]), currency),
+                              for (final e in Store.rowList(data['recentCost']))
+                                LibraryRow(
+                                  title: Text(
+                                    '预计 $currency${_money23(e["estimate"])} · ${e["pending"] == 1 ? "预占" : "结算估算"} $currency${_money23(e["amount"])}',
+                                  ),
+                                  subtitle:Text(_billDetail(e)),
+                                ),
+                              _jump('复制用量明细', () async {
+                                final lines=[
+                                  '${data["provider"]} · $currency · 按用量估算',
+                                  for(final key in ['today','monthly','total'])
+                                    '$key ${_map(data[key])}',
+                                  for(final r in Store.rowList(data['recentCost']))
+                                    '${_billDetail(r)}\n预计 ${r["estimate"]} · ${r["pending"]==1?"预占":"结算估算"} ${r["amount"]}',
+                                ];
+                                await Clipboard.setData(ClipboardData(text:lines.join('\n')));
+                                if(mounted) await _report(context,store,'用量明细已复制');
+                              }),
+                            ]),
+                          ),
                           link(
                             '按件试算',
                             () => pushLibraryPage<void>(
@@ -466,13 +535,6 @@ class _AiPageState extends State<AiPage> {
                           edit('single', '单次上限'),
                           edit('batch', '每批上限'),
                           if (!ds) edit('fx', '美元兑人民币 · 手动汇率'),
-                          for (final e in Store.rowList(data['recentCost']))
-                            LibraryRow(
-                              title: Text(
-                                '预计 ${_money23(e["estimate"])} · ${e["pending"] == 1 ? "预占" : "结算"} ${_money23(e["amount"])}',
-                              ),
-                              subtitle: Text(label(e, 'price')),
-                            ),
                           edit('day', '每日上限'),
                           edit('month', '每月上限'),
                           const LibraryRow(
@@ -509,6 +571,9 @@ class _AiPageState extends State<AiPage> {
                         ]),
                         section(url, [
                           if (ds) toggle('thinking', '思考模式'),
+                          toggle('observe241', '单项画面观察 · 1 至 4 帧'),
+                          if(data['observe241']==true)
+                            LibraryRow(title: Text('按可见衣物、场景和连续动作分析'), subtitle: Text('可在抽帧档位选择「四帧」。只对已授权的单项生效，观察提示可能增加费用。同批多项、超过 4 帧或仅预览仍按原协议，不追加请求。')),
                           link(
                             '测试连接与模型列表',
                             () => post('models'),
@@ -578,9 +643,15 @@ class _AiPageState extends State<AiPage> {
     );
   }
 
+  String _billDetail(RowData row) => [
+    label(row,'price'),
+    '输入 ${number(row,"input")}（缓存 ${number(row,"cached")}） · 输出 ${number(row,"output")}',
+    label(row,'request'),
+  ].join('\n');
+
   Widget usage(String title, RowData v, String currency) => LibraryRow(
     title: Text(
-      '$title · ${v["tokens"]} Token · $currency${_price(v["amount"])}',
+      '$title · ${v["tokens"]} Token · 结算估算 $currency${_price(v["paid"] ?? (v["amount"] as num? ?? 0) - (v["held"] as num? ?? 0))}',
     ),
     subtitle: Text(
       '命中 ${v["cached"]} · 未命中 ${v["missed"]} · 待核 ${v["unknown"]} 笔 $currency${_price(v["held"])}',
@@ -588,15 +659,19 @@ class _AiPageState extends State<AiPage> {
   );
 }
 
-Widget _glassBar(BuildContext c, Store s, Widget child) => s.glass == null
-    ? child
-    : prism.LiquidGlass(
-        style: prism.LiquidGlassStyle.pill(prism.Theme.of(c).colorScheme),
-        child: Padding(padding: const EdgeInsets.all(4), child: child),
-      );
+Widget _glassBar(BuildContext c, Store s, Widget child) {
+  final track = Padding(padding: const EdgeInsets.all(4), child: child);
+  return s.glass == null
+      ? track
+      : prism.LiquidGlass(
+          style: prism.LiquidGlassStyle.pill(prism.Theme.of(c).colorScheme),
+          child: track,
+        );
+}
 
 class _Words extends StatefulWidget {
-  const _Words(this.store, this.data);
+  const _Words(this.store, this.data,this.review);
+  final bool review;
   final Store store;
   final RowData data;
   @override
@@ -651,8 +726,12 @@ class _WordsState extends State<_Words> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text('两家服务共用。修改判据后，新分析生效。受限风格仅用于已确认成年范围。'),
-            for (final g in ['自定义', '别名', '风格', '受限风格']) ...[
+            const Text('修改判据后，新分析生效。普通识别和私密复核分开管理。'),
+            if(!widget.review)_jump('受限标签与内容分级',()async{
+              await pushLibraryPage<void>(context,_ReviewPage(widget.store));
+              if(context.mounted)Navigator.pop(context);
+            }),
+            for (final g in ['自定义', '别名', '风格', if(widget.review)'受限风格']) ...[
               _section(
                 g,
                 action: prism.TextButton(
@@ -710,7 +789,7 @@ Future<void> _playHit(
   try {
     if (await Store.call('preview', {
           'id': hit['item'],
-          'seekMs': start ? 0 : hit['atMs'],
+          if (hit['whole'] == true) 'whole':true else 'seekMs': start ? 0 : hit['atMs'],
         }) ==
         true)
       return;
@@ -725,7 +804,8 @@ Future<void> _playHit(
 }
 
 class _Frame extends StatefulWidget {
-  const _Frame(this.hit, {super.key});
+  const _Frame(this.hit, {super.key,this.onDisplayed});
+  final VoidCallback? onDisplayed;
   final RowData hit;
   @override
   State<_Frame> createState() => _FrameState();
@@ -735,12 +815,15 @@ class _FrameState extends State<_Frame> {
   late final bytes = Store.channel.invokeMethod<Uint8List>('aiFrame', {
     'id': widget.hit['item'],
     'atMs': widget.hit['atMs'],
+    if(widget.onDisplayed!=null)'practice':true,
   });
   @override
   Widget build(BuildContext c) => FutureBuilder<Uint8List?>(
     future: bytes,
     builder: (c, s) => s.hasData
-        ? Image.memory(s.data!, fit: BoxFit.contain)
+        ? Image.memory(s.data!, fit: BoxFit.contain,
+            frameBuilder: _onDisplay(widget.onDisplayed),
+            errorBuilder: (_,_,_)=>const Center(child:Text('无法读取')))
         : Center(
             child: Text(
               s.connectionState == ConnectionState.done ? '无法读取' : '读取中…',
@@ -795,11 +878,28 @@ class _AiDetailState extends State<_AiDetail> {
       await pushLibraryPage<void>(context, _QuotePage(store, ids: ids));
       return;
     }
+    if(action=='adult'){
+      if(!await _checkLibraryLock(context,store)||!mounted)return;
+      if(data['mature']!=true){
+        await pushLibraryPage<void>(context,_ReviewPage(store));
+        if(!mounted||_map(await Store.call('aiSettings'))['mature']!=true||!mounted)return;
+      }
+      final source=await modal<String>(
+        context,store:store,title:'可靠的成年依据',
+        content:const Text('仅复核已可靠确认全部人物为成年人的作品。外貌、衣着和 限制展示 分级不构成证明。混龄或无法确认请取消。'),
+        actions:[
+          dialogAction(context,'取消'),
+          dialogAction(context,'官方资料','official'),
+          dialogAction(context,'本人确知','personal'),
+        ]);
+      if(source!=null&&mounted)await run(action,{'value':true,'key':source});
+      return;
+    }
     final explanation = switch (action) {
       'high' =>
         '使用 ${data['provider']} · ${data['model']}，发送所选作品的压缩画面，最多 48 帧，每批最多 6 帧。单批预估 ${data['provider'] == 'DeepSeek' ? '¥' : 'USD '}${_price(data['reserve'])}，多批分别计费。只发送获准作品。',
-      'adult' => '仅限已知全部人物为成年人的作品。普通识别与成人复核分开，取消不会删除普通标注。',
       'ignore' => '停止所选任务，清除机器结果，保留人工标记和原件。',
+      'skipUncertain' => '所选作品将停止识别和学习，移除已有机器结果与特征，保留人工标记、原件和账目。已发送请求仍可能计费。',
       _ =>
         '使用 ${data["provider"]} · ${data["model"]} 发送所选作品压缩画面，可能重复计费。请先核对未知账单，仅选获准内容。',
     };
@@ -811,26 +911,7 @@ class _AiDetailState extends State<_AiDetail> {
           '确认',
         ) &&
         mounted) {
-      String? source;
-      if (action == 'adult') {
-        source = await modal<String>(
-          context,
-          store: store,
-          title: '可靠的成年依据',
-          content: const Text('外貌、衣着和 限制展示 分级不构成年龄证明。混龄、幼态或无法确认请取消。'),
-          actions: [
-            dialogAction(context, '取消'),
-            dialogAction(context, '官方资料', 'official'),
-            dialogAction(context, '本人确知', 'personal'),
-          ],
-        );
-        if (source == null || !mounted) return;
-      }
-      await run(action, {
-        'provider': data['provider'],
-        'value': true,
-        'key': source ?? '',
-      });
+      await run(action,{'provider':data['provider'],'value':true});
     }
   }
 
@@ -868,23 +949,30 @@ class _AiDetailState extends State<_AiDetail> {
   }
 
   Future<void> similar(String focus) async {
-    final list = (await Store.call('similar23', {
+    final result = _map(await Store.call('matches240', {
       'id': ids.first,
       'focus': focus,
-    }) as List).cast<int>();
+    }));
+    final list = (result['ids'] as List).cast<int>();
+    final note = [
+      result['basis'],
+      if (result['pending'] != 0) '已比对 ${result['indexed']} 件，${result['pending']} 件缺少可比特征。可到历史分析补本机特征，静态图没有连续动作。',
+      if (result['interrupted'] == true) '正在下载，已查 ${result['indexed']} 件',
+    ].join(' · ');
     if (!mounted) return;
     if (list.isEmpty) {
-      await _report(context, store, '还没有足够相似的本地画面。请先分析不同作品。');
+      await _report(context, store, '未找到足够相似的本地画面。\n$note');
       return;
     }
     await pushLibraryPage<void>(
       context,
       _sheetPage('$focus · 相似作品', [
+        LibraryRow(title: Text(note)),
         for (final id in list)
           LibraryRow(
             leading: _portrait(id),
             title: const Text('查看相似作品'),
-            subtitle: Text('$focus · 本机画面与标签匹配'),
+            subtitle: Text('$focus · 本机匹配'),
             onTap: () => pushLibraryPage<void>(
               context,
               LocalWorkPage(store: store, work: {'id': id}),
@@ -967,13 +1055,16 @@ class _AiDetailState extends State<_AiDetail> {
   _jump('编辑标签',()async{await _edit231(c,store,ids);if(mounted)reload();}),
   _jump('本机分析',()=>pushLibraryPage<void>(c,_Plan231(store,ids:ids))),
   if(ids.length==1)_jump('原回答和判定',()=>pushLibraryPage<void>(c,_Replies231(store,ids.first))),
-  _jump('高级验证',()async{if(await _confirmCopy(c,store,'仅作独立验证？','保留原标注，验证集不参与学习。','加入验证')&&mounted){final msg=await _ai('enroll',{'ids':ids,'value':true});if(c.mounted&&msg=='已加入')await pushLibraryPage<void>(c,_Training23(store));}}),
+  _jump('高级验证',()async{if(await _confirmCopy(c,store,'仅作独立验证？','保留原标注，验证集不参与学习。','加入验证')&&mounted){final msg=await _ai('enroll',{'ids':ids,'value':true});if(!c.mounted)return;
+      if(msg!='已加入')await _report(c,store,msg);
+      if(c.mounted&&msg.startsWith('已加入')&&!msg.startsWith('已加入 0 件'))await pushLibraryPage<void>(c,_Training23(store));}}),
   if(ids.length==1)_jump('私密分级',()async{
     final marked=hits.any((r)=>r['tag']=='限制展示'&&r['manual']==1);
+    if(!marked&&(!await _checkLibraryLock(c,store)||!c.mounted))return;
     if(await _confirmCopy(c,store,marked?'解除私密分级？':'标记 限制展示 私密作品？','仅手动分级，不证明年龄。需要先开启媒体库锁；标记后不参与云端分析、普通推荐和学习。',marked?'解除':'标记')&&mounted)await run('manual',{'key':'限制展示','value':marked?0:1});
   }),
 ]),
-for (final issue in Store.rowList(data['issues'])) ...[
+                        for (final issue in Store.rowList(data['issues'])) ...[
                           LibraryRow(
                             title: Text(
                               '${issue["stage"]} · ${issue["reason"]}',
@@ -982,15 +1073,15 @@ for (final issue in Store.rowList(data['issues'])) ...[
                               '#${issue["task"]} · ${issue["provider"]} · ${issue["model"]} · ${issue["code"]}\n${DateTime.fromMillisecondsSinceEpoch(number(issue, "stamp"))} · 已保留 ${issue["finished"]} 项 · ${issue["billing"]}\n${issue["scope"]} · ${issue["advice"]}',
                             ),
                           ),
-                          if (![
+                          if (issue['selected'] == 1 && ![
                                 '已取消',
                                 '模型拒绝',
                                 '请求结果未知，请核账后手动重试',
                                 '分析中',
                                 '待分析',
                                 '提取中',
-                              ].contains(state['status']) &&
-                              issue['billing'] != '待核账' && issue['scope'] != '不自动重发' && !const ['响应格式不符','输出截断','信息不足'].contains(state['status']))
+                              ].contains(issue['taskStatus']) &&
+                              issue['billing'] != '待核账' && issue['scope'] != '不自动重发' && !const ['响应格式不符','输出截断','信息不足','已结算待复核'].contains(issue['taskStatus']))
                             _jump('重试未完成部分', () async {
                               if (await _confirmCopy(
                                     c,
@@ -1053,7 +1144,7 @@ for (final issue in Store.rowList(data['issues'])) ...[
                               _ => label(state, 'status', '尚未分析'),
                             })),
                             subtitle: Text(
-                              '${state["provider"]} · ${state["target"]} · ${number(state, "adult") >= 2 ? "已确认成年" : "普通范围"}',
+                              '${state["provider"]} · ${state["target"]} · ${number(data, "source") >= 2 ? "已确认成年" : "普通范围"}',
                             ),
                           ),
                         prism.Card(
@@ -1073,13 +1164,20 @@ for (final issue in Store.rowList(data['issues'])) ...[
                                 onPressed: () => manage('ignore'),
                                 child: const Text('忽略'),
                               ),
-                              if (number(state, 'adult') >= 2)
+                              if (number(data, 'source') < 0)
+                                const Text('已跳过 · 年龄不确定')
+                              else
+                                prism.TextButton(
+                                  onPressed: () => manage('skipUncertain'),
+                                  child: const Text('年龄不确定，跳过'),
+                                ),
+                              if (number(data, 'source') >= 2)
                                 prism.TextButton(
                                   onPressed: () =>
                                       run('adult', {'value': false}),
                                   child: const Text('恢复普通范围'),
                                 )
-                              else
+                              else if (number(data, 'source') == 0)
                                 prism.TextButton(
                                   onPressed: ids.length == 1
                                       ? () => manage('adult')

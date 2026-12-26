@@ -4,21 +4,24 @@ plugins {
 }
 
 android {
-    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("offline231/assets"))
+    sourceSets["main"].assets.srcDir(rootProject.file(".models/assets"))
     androidResources.noCompress += "onnx"
     namespace = "com.hhst.dydownloader"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
+    externalNativeBuild.cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.22.1"
+    }
 
     defaultConfig {
         applicationId = "org.doufusion.personal"
         minSdk = 34
         targetSdk = 36
-        versionCode = 29
-        versionName = "2.3.1"
-        if (providers.gradleProperty("arm64Only").orNull == "true") {
-            ndk.abiFilters += "arm64-v8a"
-        }
+        versionCode = 33
+        versionName = "2.4.3"
+        ndk.abiFilters += "arm64-v8a"
+        if (providers.gradleProperty("arm64Only").orNull != "true") ndk.abiFilters += "x86_64"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -53,7 +56,7 @@ kotlin {
 }
 
 dependencies {
-    implementation(files(layout.buildDirectory.file("offline231/ort.aar")))
+    implementation(files(rootProject.file(".models/ort.aar")))
     implementation("org.doufusion.media.library_ui:flutter_release:1.0")
     compileOnly("de.robv.android.xposed:api:82")
     implementation(libs.appcompat)
@@ -73,6 +76,3 @@ dependencies {
     androidTestImplementation(libs.ext.junit)
     androidTestImplementation("androidx.test:runner:1.7.0")
 }
-
-
-

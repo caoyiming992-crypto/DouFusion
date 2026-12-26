@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
     entities = {ResourceEntity.class, DownloadTaskEntity.class, LibraryCollection.class,
         LibraryMembership.class, LibraryCreatorState.class,AiState.class,AiHit.class,AiUsage.class,PreviewFrame.class},
     views = {LibraryWork.class},
-    version = 17,
+    version = 19,
     exportSchema = false)
 @TypeConverters({Converters.class})
 public abstract class AppDatabase extends RoomDatabase {
@@ -270,7 +270,7 @@ public abstract class AppDatabase extends RoomDatabase {
     db.execSQL("CREATE TABLE df_alias_log(work INTEGER REFERENCES resources(id) ON DELETE CASCADE,original TEXT,canonical TEXT,frame TEXT,manual INTEGER,basis TEXT)");
     db.execSQL("CREATE TABLE df_profile(work INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,features TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,stamp INTEGER NOT NULL,partial INTEGER NOT NULL,candidates INTEGER NOT NULL)");
     db.execSQL("CREATE TABLE df_compare(work INTEGER REFERENCES resources(id) ON DELETE CASCADE,trial TEXT NOT NULL,stamp INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(work,trial))");
-    db.execSQL("CREATE TABLE df_order(work INTEGER PRIMARY KEY REFERENCES ai_state(work) ON DELETE CASCADE,generation INTEGER NOT NULL,scope TEXT NOT NULL,parameters TEXT NOT NULL,cap REAL NOT NULL)");
+    db.execSQL("CREATE TABLE df_order(work INTEGER NOT NULL,generation INTEGER NOT NULL,scope TEXT NOT NULL,parameters TEXT NOT NULL,cap REAL NOT NULL,PRIMARY KEY(work,generation))");
     db.execSQL("CREATE TABLE df_cost(request TEXT PRIMARY KEY REFERENCES ai_usage(request) ON DELETE CASCADE,scope TEXT NOT NULL,bucket TEXT NOT NULL,estimate REAL NOT NULL,reserve REAL NOT NULL,price TEXT NOT NULL)");
     db.execSQL("CREATE INDEX df_price ON df_cost(bucket)");
     db.execSQL("CREATE INDEX df_budget ON df_cost(scope)");
@@ -326,24 +326,49 @@ public abstract class AppDatabase extends RoomDatabase {
       db.execSQL("CREATE TRIGGER df_media_"+ref+op.charAt(0)+" AFTER "+op+" ON resources WHEN ("+when+") AND EXISTS(SELECT 1 FROM resources WHERE id="+id+") AND (EXISTS(SELECT 1 FROM df_profile WHERE work="+id+") OR EXISTS(SELECT 1 FROM ai_feedback WHERE work="+id+") OR EXISTS(SELECT 1 FROM ai_trial WHERE work="+id+") OR EXISTS(SELECT 1 FROM ai_state WHERE work="+id+") OR EXISTS(SELECT 1 FROM df_training WHERE work="+id+")) BEGIN INSERT INTO df_media VALUES("+id+",1) ON CONFLICT(work) DO UPDATE SET revision=revision+1; DELETE FROM df_profile WHERE work="+id+"; DELETE FROM df_answer WHERE feedback IN(SELECT id FROM ai_feedback WHERE work="+id+"); UPDATE ai_feedback SET learn=0 WHERE learn=1 AND work="+id+"; UPDATE ai_trial SET labels=NULL,results='{}' WHERE work="+id+"; END");
     }
   }
-  static final Callback AI_INVALIDATION = new Callback(){
-    @Override public void onCreate(@NonNull SupportSQLiteDatabase db){ createReview(db); createInsights(db); createDevice(db); }
-    @Override public void onOpen(@androidx.annotation.NonNull SupportSQLiteDatabase db) {
-      db.execSQL("CREATE TRIGGER IF NOT EXISTS df_preview_update AFTER UPDATE OF downloadPath,sizeBytes,sourceKey ON resources WHEN OLD.downloadPath IS NOT NEW.downloadPath OR OLD.sizeBytes<>NEW.sizeBytes OR OLD.sourceKey IS NOT NEW.sourceKey BEGIN DELETE FROM preview_frames WHERE item=NEW.id AND atMs<>-2; END");
-      for(String op:new String[]{"INSERT","DELETE","UPDATE OF downloadPath,createTime,sizeBytes,sourceKey,parentId"}){
-        String r=op.equals("DELETE")?"OLD":"NEW";
-        String condition=op.startsWith("UPDATE")?
-            "OLD.downloadPath IS NOT NEW.downloadPath OR OLD.createTime<>NEW.createTime OR OLD.sizeBytes<>NEW.sizeBytes OR OLD.sourceKey IS NOT NEW.sourceKey OR OLD.parentId<>NEW.parentId":r+".parentId>0";
-        String key="CASE WHEN "+r+".parentId=0 THEN "+r+".id ELSE "+r+".parentId END";
-        db.execSQL("CREATE TRIGGER IF NOT EXISTS df_media_"+op.split(" ")[0]+" AFTER "+op+" ON resources WHEN ("+condition+") BEGIN "
-            +"DELETE FROM ai_state WHERE work="+key+"; DELETE FROM ai_hit WHERE manual=0 AND work="+key+"; END");
+  static final Migration MIGRATION_17_18=analysisUpgrade(null);
+  static Migration analysisUpgrade(Context context){return new Migration(17,18){
+    @Override public void migrate(@NonNull SupportSQLiteDatabase db){AnalysisSchema.create(db,context,true);}
+  };}
+  static final Migration MIGRATION_18_19 = new Migration(18,19){
+    @Override public void migrate(@NonNull SupportSQLiteDatabase db){LessonsSchema.create(db,true);}
+  };
+  static Callback analysisCallback(Context context){return new Callback(){
+    @Override public void onCreate(@NonNull SupportSQLiteDatabase db){
+      createReview(db); createInsights(db); createDevice(db);
+      AnalysisSchema.create(db,context,false);
+      LessonsSchema.create(db,false);
+      if(context!=null){
+        var prefs=context.getSharedPreferences("ai_library",Context.MODE_PRIVATE);
+        if(!prefs.contains("learn"))prefs.edit().putBoolean("learn",true).apply();
       }
     }
-  };
+    @Override public void onOpen(@NonNull SupportSQLiteDatabase db) {
+      if(context!=null)com.hhst.dydownloader.library.ReviewScope.syncRating(db,context);
+      // The process may have died after saving but before enqueue. Only
+      // probe persisted work on open, then defer discovery to its own lane.
+      if(context!=null)try(var todo=db.query("""
+          SELECT 1 FROM df_inbox
+          UNION ALL SELECT 1 FROM ai_state WHERE status IN ('待分析','提取中','分析中','限流')
+          UNION ALL SELECT 1 FROM df_history WHERE state='运行'
+          UNION ALL SELECT 1 FROM df_study WHERE state='运行'
+          UNION ALL SELECT 1 FROM df_need WHERE reason=''
+          UNION ALL SELECT 1 FROM df_box WHERE state='等待'
+          UNION ALL SELECT 1 FROM df_regrade
+          UNION ALL SELECT 1 FROM df_adapt
+          UNION ALL SELECT 1 FROM df_rejudge
+          UNION ALL SELECT 1 FROM df_dry WHERE state='等待'
+          UNION ALL SELECT 1 FROM df_focus WHERE ? LIMIT 1
+          """,new Object[]{context.getSharedPreferences("ai_library",Context.MODE_PRIVATE).getBoolean("reclass",false)?1:0})){
+        if(todo.moveToFirst())com.hhst.dydownloader.library.AnalysisJob.afterSave(context);
+      }
+      db.execSQL("CREATE TRIGGER IF NOT EXISTS df_preview_update AFTER UPDATE OF downloadPath,sizeBytes,sourceKey ON resources WHEN OLD.downloadPath IS NOT NEW.downloadPath OR OLD.sizeBytes<>NEW.sizeBytes OR OLD.sourceKey IS NOT NEW.sourceKey BEGIN DELETE FROM preview_frames WHERE item=NEW.id AND atMs<>-2; END");
+    }
+  };}
 
   static final Migration[] ALL_MIGRATIONS = {
     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-    MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17
+    MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19
   };
   private static volatile AppDatabase instance;
 
@@ -368,11 +393,12 @@ public abstract class AppDatabase extends RoomDatabase {
       synchronized (AppDatabase.class) {
         if (instance == null) {
           var upgrade=migrations();
-          upgrade[upgrade.length-2]=insightUpgrade(context.getApplicationContext());
+          upgrade[14]=insightUpgrade(context.getApplicationContext());
+          upgrade[16]=analysisUpgrade(context.getApplicationContext());
           instance =
               Room.databaseBuilder(
                       context.getApplicationContext(), AppDatabase.class, DATABASE_NAME)
-                  .addMigrations(upgrade).addCallback(AI_INVALIDATION)
+                  .addMigrations(upgrade).addCallback(analysisCallback(context.getApplicationContext()))
                   .build();
         }
       }

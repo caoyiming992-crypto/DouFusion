@@ -1,0 +1,127 @@
+portrait|a photograph of a person wearing clothes|a person posing in an outfit|an adult on stage|a woman|a man|people at an event|a model showing footwear and clothing|legs wearing tights|a pair of shoes
+still|a picture of an inanimate object|a plate of food|a car|a cat|a dog|an empty landscape|a colored drawing|a simple illustration of a car|a park bench|an empty indoor room|a street with buildings|a cellphone
+black|a woman wearing sheer black tights|a woman wearing dark nylon stockings|legs covered by black pantyhose|a woman in a dress with thin black tights|a skirt with black sheer nylons
+nylon|a woman wearing pantyhose|sheer nylon stockings|a woman in a skirt and tights
+bare|a woman in a skirt with bare legs|a woman with uncovered legs|bare legs in the shade
+pants|a woman wearing black pants|black dress trousers|black jeans|a woman wearing trousers
+leggings|a woman in black leather pants|a woman in shiny black leggings|black yoga pants|skin tight opaque black leggings
+boots|a person wearing long boots|high black leather boots
+skirt|a woman wearing a short skirt|a woman wearing a dress|a pleated skirt
+net|a woman in fishnet stockings|black fishnet tights
+white|a woman wearing white tights|white pantyhose
+gray|a woman wearing grey tights|gray pantyhose
+tan|a woman wearing beige pantyhose|nude stockings
+dance|a person dancing|dancers doing choreography|a dance performance
+gesture|a person performing a choreographed hand dance|a dancer making expressive hand gestures|performing an intricate dance with both arms and fingers|a dancer in a traditional pose with graceful hands
+wave|a person waving hello|a person waving goodbye|a person raising a hand to wave
+hair|a person brushing hair|a woman fixing her hair with her hand
+rest|a person standing still|a person taking a selfie|a person speaking to the camera|a person lying down|a person posing for a photo
+meal|a plate of food|a person having a meal|a dinner table set with dishes of food|bowls and plates full of food|a restaurant meal
+table|dishes on a table|an empty table|a dining room|an empty restaurant|a glass of water
+eating|people eating a meal at a table|someone eating food|a woman eating lunch|a crowd eating dinner together|a diner enjoying their food|a bowl of rice|a plate of french fries|a person eating a bowl of noodles|food on a fork|food on a plate in front of a person
+kitchen|a menu|an empty plate|people talking at a meeting|a cafe with empty tables|a street view of a restaurant|a person sitting on a chair|a family photo|someone drinking coffee|a sign advertising a restaurant
+satin|black sheer pantyhose worn under a dress|a black dress with black tights|a woman in dark hosiery|a skirt and dark stockings|a woman sitting with her legs crossed wearing black pantyhose
+outer|a jacket and a skirt|a long black winter coat|a woman wearing a jacket|a dress and a purse|a coat and dress pants
+mini|a woman wearing a mini skirt|a short pleated skirt|a short skirt
+frock|a woman wearing a long dress|a short patterned dress|a black dress|a sleeveless dress
+heels|high heels|a woman in heels|a woman wearing ankle boots
+denim|a woman wearing jeans|black ripped jeans|denim pants
+formal|a person wearing a suit|a white business shirt|a button up blouse
+shirt|a person wearing a tight t shirt|a fitted t shirt|a sleeveless black top|a tight top|a crop top
+film|motion blur|a blurry image|a black screen|a transition effect
+distressed|black ripped skinny jeans|a person wearing worn out dark jeans with torn knees|black denim with rips|distressed denim jeans with a hole at each knee
+sheer|a person wearing a skirt and pantyhose|black sheer hosiery under a skirt|woman in a short skirt wearing black sheer tights with her legs crossed|stockings covering both legs|thin black tights worn with high heels
+opaque|a person wearing black leggings|a woman in opaque trousers|a woman in leather pants|a model with a black outfit and bare thighs|opaque black thigh high boots
+dining|people having a meal together at a table|a person eating in front of a plate of food outdoors|a person sits with utensils and food on the table|a man is eating lunch at a restaurant|a picture of a dinner party|people eating with forks from plates|a fork and knife cutting into food|friends enjoying a meal outdoors|a person eating at a picnic table
+wait|a person sitting at a table with a drink|a group of people with drinks|people waiting in chairs|a customer waiting to order|a table set for a meal|a person sitting at a desk|a coffee shop|empty plates
+dish|a plate of food seen from above|a dining table full of food|a bowl of soup on a table|a plate full of rice and vegetables|a restaurant table with a steak and a side dish|a picnic with plates of food|a plate with leftovers|a piece of meat on a plate|a dining table with plates of food and drinks|a restaurant table with food on the plates
+outdoors|a meal outdoors|a person sitting outdoors eating lunch at a table|friends sharing food and eating together|a person using a fork and knife|people dining outside|a group eating a meal around a long table|a barbecue lunch outside|people at a picnic sharing food
+empty|an empty plate on a table with silverware|an empty dining table|a cup of coffee and a bottle of water|scenery outside|clothing and legs|an empty chair near an outdoor table|a table with objects on it|a cafe table with no food
+perform|a traditional dance performance|dancing in traditional costumes|a person dancing with hand motions|an artist performing a traditional dance|a dancer spinning|a dancer performing on stage|ballroom dancers dancing together|a person performing a popular dance trend|a person dancing while seated
+hands|a video of a hand dance|hand movements of a dancer|a dance routine with hand and finger gestures|a dancer showing various hand gestures|a person demonstrating hand gestures in a traditional dance|a dancer raising both arms expressively
+ordinary|a group of people speaking|a person addressing the camera|a crowd saying hello|people sitting together posing for a photo|a singer standing on stage|someone clapping hands|a person getting dressed|people in a dance costume sitting still|a group of people posing in front of the camera
+serving|a person cutting and eating a piece of food on a plate|a plate with a knife a fork and food|food served on a table|food and dishes on the table in a restaurant|a group eating around a table with plates of food|people sitting around the dinner table at an outdoor restaurant|a picnic lunch with a group of friends|a person eating served food from a plate
+groupWear|a group photo with someone wearing black tights|women in short skirts and black stockings|a woman in a black outfit wearing black pantyhose among other people|a performer wearing sheer black tights|a performer in tights|a woman wearing a miniskirt and black stockinged legs
+groupOther|a group of people in black trousers|women in dark dresses with bare legs|a woman in leggings and boots|a person wearing a dark pair of pants and knee high boots|a pair of shiny leather leggings|women wearing long boots with bare thighs
+stageWear|a traditional stage costume|a dancer in a flowing costume|indian dance costume|a folk dance costume|a traditional robe|a theatre performance
+china|a chinese hanfu outfit|a hanfu dress with traditional long sleeves|a historical chinese costume|a traditional chinese silk dress
+fitness|a person wearing gym clothes|an athletic outfit|sportswear outfit at the gym|a person with a workout outfit
+*activeCat|a tabby cat is playing|a sleeping black and white cat|a pet cat playing inside|a kitten in a box|a cat peeking out|a close up of a cat|a cute kitten in a bag
+*animal|a small animal with fur|an animal with paws|an animal curled up lying on the ground|a photo of a house pet|whiskers and a tail
+*bag|an open bag|looking into a shopping bag|shopping bags
+*technology|mechanical equipment|machines and workers|a person working inside a machine|inside a vehicle|someone repairing equipment|an engine
+*textile|a photo of a person wearing clothes|a sleeve on an arm|a person and their outfit|an outfit photographed on a person
+*venue|a band performing live on a concert stage|singer holding a microphone on stage|a musical stage performance|stage lighting on performers|music concert with bright lights|dancers performing on stage in front of an audience|an outdoor stage with a band
+*regular|a model walking on a runway|a model posing at a press event|a person posing in front of a sign|a carpet and a backdrop with logos|inside a room with bright lights|a woman indoors|a dancer practicing in a studio with a mirror|a group on a city street
+*vehicles|a person standing next to a car|parked cars on a street behind someone|a car parked by the side of the road|a group beside a car|a car in the foreground|a car parked in the background|a person posing next to a motor vehicle
+*city|a street with people walking|a person by the road|outdoor scenery with trees|a person standing next to a bicycle|a woman standing in a parking lot|a woman posing on the sidewalk|a person next to a wall
+*outdoor|a street fashion photograph|a woman on a sidewalk posing for the camera|a woman photographed in a city street|a streetstyle fashion photo of a person walking on pavement
+*inside|a press event|a woman standing in a building|posing at a fashion show|a fashion photograph taken in a studio|a performing artist wearing fashionable clothes|indoor photography
+*casual|people wearing pants and a t shirt|a woman in shorts|a casual pair of denim jeans|short pants worn with tights|leggings under a sweater
+*blouse|a dress shirt with the collar folded back and open at the neck|a button up white shirt with rolled sleeves|a white shirt buttoned up and tucked into a pair of trousers|a woman wearing a white shirt open at the neck|a white shirt with a folded collar and cuffs
+*jacket|a woman wearing a white suit jacket|a white jacket with lapels over a shirt|a white blazer worn by a woman|a suit with a white jacket
+*jeans|a dark blue pair of denim jeans|blue jeans with pockets and belt loops|a jeans waistband|a woman in a t-shirt and blue denim pants|a close-up of blue jeans
+*notJeans|gym pants|a pair of dark slacks|dark leggings|a person in shorts|a person in a denim skirt|dress pants with a belt
+*direct|a still from a video of a pop singer performing on a concert stage|a pop concert with singers holding microphones|a performer on a stage singing into a microphone|a performance by a girl group on stage at a music show|performers in a stage show with microphones and stage lights
+*informal|a woman indoors with a microphone|a speaker holding a microphone participating in a press conference|a portrait taken standing in front of a promotional backdrop|a marching parade on the street|people talking in a room|a studio shot of a person posing
+*shore|a person walking on a sandy beach by the water|people in swimsuits by the ocean|a sandy beach by the seashore|a person by the waves
+*land|a person walking on pavement|people walking on a sidewalk|a person in a field|an indoor space|a person standing by a river|a street covered in snow
+*astral|the sun photographed through a telescope|the night sky with stars or planets|an astronomical image of a planet|a star against the black space background|an image from a space telescope
+*aircraft|a rocket launch|a spacecraft leaving the ground|an aircraft flying against the sky|a rocket on a launch pad|smoke rising from a launch site|a launch tower with a rocket
+*machines|someone fixing a machine|mechanical parts|a closeup of machinery|people working with tools near a motor|mechanics and machine parts|metal industrial equipment
+*creature|a cat with fur and whiskers|a cat playing|a dog playing|an animal looking at the camera|a pet curled up sleeping|a tabby cat on the ground
+*catScene|a large photo of a cat alone|a close up of a domestic cat's face|a cat peering from its hiding place|a cat climbing inside a bag|a dog or cat on the grass
+*petHuman|a pet held by a human|a person showing a cat|a person walking a dog|a girl holding a puppy|a cat next to its owner|a man playing with a pet
+*eatScene|someone eating food at a dining table|an outdoor picnic with people eating|a restaurant with diners|someone eating lunch|a plate of food|a table served with delicious food
+*wearScene|an image of someone in an outfit|a man showing clothes|a woman posing for a picture|an outfit showing legs and shoes|a performer wearing a costume|a person wearing a shirt
+*openStage|a person performing in a costume on a stage|a theater stage with performers and stage lights|a dancer on stage in front of a curtain|a concert stage viewed from an audience|an illuminated stage decorated for a show|a fashion show with models on a catwalk
+*ordinaryRoom|a person practicing in a room|someone dancing in their bedroom|a person in front of a plain wall|a person in a dance class|a group of people outside a theater|people at a press conference|an exercise class
+*vanity|someone putting on makeup|a lipstick held close to the face|a cosmetics display|a person applying cosmetics|a makeup tutorial
+*closePortrait|a portrait showing only a person's face|a person's face in extreme close up|a close view of a woman in makeup|a portrait from the chest up
+*stageMic|a singer on stage holding a microphone|a singer in stage lighting|a performer singing on stage with a microphone|live music show
+*streetMic|a woman giving a speech in a lecture hall|an interview at a press conference|a person holding a microphone at an event|a singer posing for photos
+*rehearse|folk dancers in a row doing the same dance steps together|a group dance show at a cultural festival|a troupe in colorful costumes performing in unison|choreographed traditional dancing
+*activity|teams training for a match|a race with many people running|a sports team in matching shirts|people walking on a path|people marching in a parade|people posing in a group photo
+*onStage|an Indian classical dancer in costume performing on a stage|a troupe of women performing traditional dance moves|two partners performing a tango to music|women doing a folk dance|an asian dancer doing a graceful dance pose|a woman dancing and moving her arms on stage
+*stageControl|people giving a speech on a stage|a group of people on a podium|a live band performing onstage|a person holding a microphone|a fashion show runway model|people doing sports outdoors
+*steps|contemporary dance movement|a ballerina performing|a woman dancing to music|a couple dancing together|a choreographed routine in motion|folk dancing in a traditional costume
+*dailyMove|a woman posing in a dress|a man doing exercises|two people standing|two people walking|a woman waving a hand|a seated person talking
+*pairSpin|a man and a woman dancing together in a tango pose|two ballroom dancers twirling in a dance competition|a couple dancing a waltz closely together
+*pairTalk|two people posing next to each other|two people hugging|a group of people talking standing or sitting together
+*fest|a dancer in traditional costume waving their arms|a traditional dance ensemble performing for an audience|a line of dancers doing a coordinated dance|an Indian woman dancing a traditional performance
+*crowd|a gathering of people|a person addressing an audience|some people standing in a group at a sports event|a band singing on a stage
+*sceneFood|a close up of cooked food on a plate|a dining table full of dishes of food|hands cooking a dish in a kitchen|a photo of a meal
+*scenePeople|a group of people performing a dance together|a performer in a costume on a stage|a person standing in an outfit
+*pop|a dance crew performing choreography in concert|a music group dancing in formation on stage|a dancer in a K-pop dance performance|a vertical fancam of a girl group dancing
+*poseOnly|a person standing still on stage|a singing band with instruments|people posing for a fashion shoot|women at a fashion show
+*handSteps|a sequence of choreographed dance moves with the hands|two people doing a hand dance together|a woman recording a hand dance video
+*handDaily|a person pointing at the camera|a person adjusting their clothes|a person gesturing while talking|a person waving hello|a sign language lesson
+*floorRoutine|a breakdancer practicing floor work with one hand on the floor|a b-boy demonstrating a sequence of breakdance steps|a hip hop dance tutorial in a studio
+*floorControl|a person exercising on the floor|a yoga or stretching demonstration|a gymnast balancing on a mat|a seated interview
+*stepsLesson|a solo dance instructor demonstrating rhythm and footwork on a stage|a dancer turning and stepping to music|a troupe performing choreographed dance steps on stage in costume
+*stageStill|a person in a yoga pose|an instructor standing and talking|a model posing on stage|people on stage for a presentation
+*poolGame|billiards balls and cues on a felt pool table|a billiard player lining up a shot on the table
+*otherRoom|a gym with exercise balls and sporting equipment|a person in a studio or a room with shelves
+*tapStep|a cropped close view of feet dancing on stage|tap dancing shoes in midstep|legs and shoes of people performing a dance routine
+*walkingOnly|a view of shoes walking down the street|a close up of people standing on the ground|people walking around in a crowd
+*monochromeShow|a black and white film of a dance number|a classic movie scene of a musical with dancers on stage|a black and white shot of dancers
+*vintageCar|a vintage car in a black and white photo|a car on the road in a black and white movie|cars driving down a road
+*stepShoes|a closeup of shoes performing tap dance on a floor|a cropped shot of dancers practicing steps on a wooden platform|feet in shoes demonstrating dance steps|shoes tapping and switching positions in a dance
+*idleShoes|a closeup of shoes resting on a floor|a cropped shot of people standing still on a wooden platform|feet in shoes walking normally|a pair of shoes side by side
+*runwayWalk|a fashion model posing on a catwalk|a fashion contestant posing and turning around on a stage|a woman slowly turning to show her clothes to the camera
+*inMotion|a performer dancing on a catwalk|a dancer moving the arms and legs on a stage|a woman doing choreographed dance moves in front of the camera
+*retroDancing|a vintage black and white movie showing several people dancing together|an old film of ballroom dancers on a dance floor|a black and white shot of couples twirling to music
+*retroStill|a vintage black and white movie showing several people talking together|an old film of an opera singer and audience|a black and white shot of people sitting in the audience
+*streetDance|a breakdancer performing in front of a crowd|people watching dancers perform in a public square|a street dance battle surrounded by spectators|a group of people recording a hip hop dancer on a street
+*soleDancer|a single performer dancing outside on stage|a dancer twirling in a traditional outfit|a dance performer moving with arms raised on an outdoor stage
+*soleStill|a single performer standing outside on stage|a person standing in a traditional outfit|a performer singing and raising arms on an outdoor stage
+*waistBand|a person wearing fitted shorts with visible openings around the thighs|bright short shorts just below the waist|short pants with two separate hems
+*flaredHem|a person wearing a skirt with a visible flaring edge|a skirt hanging down from the waist|a short skirt with a single hem
+*joined|people dancing in the living room|a room full of people doing folk dancing|a group dancing hand in hand|circle dance
+*unrelated|guests sitting or talking in the living room|a room full of people just socializing|a group holding hands while standing|circle of people
+*openCrew|an outdoor hip hop dance performance|a freestyle dancer in the middle of an audience|street dancers with a crowd gathered around|street dance
+*openIdle|an outdoor music performance|a person in the middle of an audience|a musician with a crowd gathered around|street music
+*showSteps|a dancer performing a folk dance|a dancer performing traditional choreography in a costume|a person dancing onstage|someone dancing alone
+*showPose|a person posing in traditional clothing|a person wearing a traditional costume|a person posing onstage|someone standing alone
+*floorBand|a row of feet moving rhythmically in a dance demonstration|dancers standing on portable wooden dance floors|a group tap dance show
+*walkBand|a row of people waiting in a queue|people standing on the ground|people hanging around

@@ -22,6 +22,7 @@ final class AiIndex {
         var row=new HashMap<String,Object>();
         for(int i=0;i<names.length;i++)row.put(names[i],switch(c.getType(i)){
           case android.database.Cursor.FIELD_TYPE_INTEGER -> c.getLong(i);
+          case android.database.Cursor.FIELD_TYPE_BLOB -> c.getBlob(i);
           case android.database.Cursor.FIELD_TYPE_FLOAT -> c.getDouble(i);
           default -> c.getString(i);
         });
@@ -34,24 +35,51 @@ final class AiIndex {
     try(var c=db.query(query,args)){return c.moveToFirst()?c.getLong(0):0;}
   }
   static String marks(int n){return String.join(",", Collections.nCopies(n,"?"));}
+  static final String POINT="CASE WHEN substr(h.frame,1,6) IN ('local:','deep1:','open1:') THEN substr(h.frame,7) WHEN h.frame GLOB 'rule:*' THEN substr(h.frame,6+instr(substr(h.frame,6),':')) ELSE h.frame END";
   static final String ANCHORED="h.item>0 AND h.frame NOT IN ('','*') AND h.frame NOT LIKE 'seq:%' AND h.frame NOT LIKE 'work:%' AND h.tag NOT IN ('反差','变装','妆前妆后')";
-  static final String ACTIVE="h.manual>=0 AND NOT EXISTS(SELECT 1 FROM ai_hit x WHERE x.work=h.work AND x.tag=h.tag AND x.manual=-1)";
+  static final String NOT_REJECTED="h.manual>=0 AND NOT EXISTS(SELECT 1 FROM ai_hit x WHERE x.work=h.work AND x.tag=h.tag AND x.manual=-1)";
+  static final String ACTIVE=NOT_REJECTED+" AND "+ReviewScope.VISIBLE+" AND (h.frame<>'work:personal' OR h.tag NOT IN (SELECT tag FROM df_regrade))";
+  // Settlement and the validated model result are distinct transactions.
+  static final String UNAPPLIED="""
+      EXISTS(SELECT 1 FROM df_reply r JOIN ai_usage u USING(request)
+        WHERE r.work=s.work AND r.generation=s.generation AND u.provider=s.provider AND u.pending=0
+        AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(s.checkpoint) THEN s.checkpoint ELSE '{}' END,'$.batches') b
+          WHERE json_extract(b.value,'$.request')=r.request))
+      """;
   static final String DONE="EXISTS(SELECT 1 FROM ai_state s WHERE s.work=w.id AND s.status='完成')";
   static final String PARTIAL="EXISTS(SELECT 1 FROM ai_state s WHERE s.work=w.id AND s.status='部分完成')";
-  static final String IDEAS="(EXISTS(SELECT 1 FROM df_profile p WHERE p.work=w.id AND p.candidates>0) OR EXISTS(SELECT 1 FROM df_prediction d WHERE d.work=w.id AND d.eligible=1 AND d.applied=0 AND NOT EXISTS(SELECT 1 FROM ai_hit m WHERE m.work=w.id AND m.tag=d.tag AND m.manual<>0)))";
+  // The "to review" filter and detail use the same unaccepted rule and local evidence.
+  static final String LOCAL_IDEAS="""
+      SELECT q.tag,q.why,q.point FROM (
+        SELECT u.tag,'本机待确认 · '||u.reason why,u.point FROM df_suspect u WHERE u.work=w.id
+        UNION ALL
+        SELECT hint.value,'规则 · '||json_extract(f.spec,'$.name')||' · '||json_extract(l.result,'$.reason'),
+               json_extract(l.result,'$.proof[0].point')
+        FROM df_link l JOIN df_formula f ON l.id=f.id AND l.rev=f.rev JOIN df_rule r ON l.id=r.id,json_each(l.result,'$.hints') hint
+        WHERE l.work=w.id AND r.enabled=1 AND NOT EXISTS(SELECT 1 FROM df_rejudge d WHERE d.work=l.work)
+      ) q WHERE q.tag NOT IN (SELECT tag FROM df_limited)
+        AND NOT EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=w.id AND h.tag=q.tag)
+      """;
+  static final String NOT_EXAM="NOT EXISTS(SELECT 1 FROM df_training t WHERE t.work=w.id AND t.verify=1)";
+  static final String IDEAS="("+NOT_EXAM+" AND (EXISTS(SELECT 1 FROM df_review_tag h WHERE h.work=w.id AND "+ReviewScope.VISIBLE+
+      " AND NOT EXISTS(SELECT 1 FROM ai_hit x WHERE x.work=h.work AND x.tag=h.tag)) OR ("+Device231.SAFE+" AND (EXISTS("+LOCAL_IDEAS+
+      ") OR EXISTS(SELECT 1 FROM df_prediction d WHERE d.work=w.id AND d.eligible=1 AND d.applied=0 AND d.tag NOT IN(SELECT tag FROM df_limited) AND NOT EXISTS(SELECT 1 FROM ai_hit m WHERE m.work=w.id AND m.tag=d.tag))))))";
   static final String PENDING="待分析";
   static final String UNKNOWN="请求结果未知，请核账后手动重试";
   static final String INSERT="INSERT OR IGNORE INTO ai_state(work,generation,history,tries,adult,provider,target,status,summary,version,checkpoint) "
       +"SELECT id,?, ?,0,0,?,?,'待分析','','','' FROM library_works w WHERE ";
-  static final String RECENT="w.id IN(SELECT r.id FROM resources r WHERE r.createTime>=? AND NOT EXISTS (SELECT 1 FROM ai_state s WHERE s.work=r.id))";
-  static final String UNMARKED="NOT EXISTS(SELECT 1 FROM ai_hit m WHERE m.work=w.id AND m.manual<>0) AND NOT EXISTS(SELECT 1 FROM df_training t WHERE t.work=w.id)";
+  static final String RECENT="w.id IN(SELECT r.id FROM resources r WHERE r.createTime>=?)";
+  static final String UNMARKED=ReviewScope.CLEAR+" AND NOT EXISTS(SELECT 1 FROM ai_hit m WHERE m.work=w.id AND m.manual<>0) AND NOT EXISTS(SELECT 1 FROM df_training t WHERE t.work=w.id)";
   void seed(boolean history,long since,String provider,String model){
     db.runInTransaction(()->write(INSERT+(history?UNMARKED:RECENT+" AND "+UNMARKED),
         history?new Object[]{System.nanoTime(),1,provider,model}:new Object[]{System.nanoTime(),0,provider,model,since}));
   }
   static final String QUOTABLE=UNMARKED+" AND NOT EXISTS(SELECT 1 FROM ai_state s WHERE s.work=w.id AND s.status NOT IN ('旧队列待报价','待分析','限流','提取中','分析中','预算不足，等待调整或重置'))";
   static final String BUSY="SELECT EXISTS(SELECT 1 FROM download_tasks WHERE status IN ('QUEUED','DOWNLOADING'))";
-  boolean busy(){return com.hhst.dydownloader.manager.DownloadManager.transferring()||value(BUSY)!=0;}
+  boolean busy(){
+    return com.hhst.dydownloader.manager.DownloadManager.transferring()
+        || com.hhst.dydownloader.manager.DownloadQueue.hasActiveTasks();
+  }
   void manual(List<Long> ids,String tag,int value){
     if(tag.isBlank()||tag.length()>40||ids.isEmpty()||Math.abs(value)>1)throw new IllegalArgumentException();
     db.runInTransaction(()->{
@@ -62,7 +90,7 @@ final class AiIndex {
     });
   }
   List<Map<String,Object>> evidence(long id){
-    return rows("SELECT h.* FROM ai_hit h WHERE work=? AND ("+ACTIVE+" OR manual<0) ORDER BY slot,atMs,tag",id);
+    return rows("SELECT h.* FROM ai_hit h WHERE work=? AND ("+ACTIVE+" OR manual<0 AND "+ReviewScope.VISIBLE+") ORDER BY slot,atMs,tag",id);
   }
   static List<String> terms(Object raw,JsonNode aliases){
     Set<String> items=new LinkedHashSet<>();
@@ -109,9 +137,13 @@ final class AiIndex {
     var params=Map.<String,Object>of("kind",Objects.toString(call.argument("kind"),""),"author",Objects.toString(call.argument("author"),""),
         "collection",Objects.requireNonNullElse(call.argument("collection"),0),"since",lower,"search",q);
     String more="";var inherited=new ArrayList<Object>();
-    if(!q.isEmpty()) more=" OR EXISTS(SELECT 1 FROM resources r WHERE r.id=w.id AND instr(lower(r.authorPublicId),lower(?))>0)"
+    if(!q.isEmpty()){
+      var names=new ArrayList<String>();
+      names.add(alias);names.addAll(terms(call.argument("_display"),aliases));
+      more=" OR EXISTS(SELECT 1 FROM resources r WHERE r.id=w.id AND instr(lower(r.authorPublicId),lower(?))>0)"
         +" OR EXISTS(SELECT 1 FROM ai_state s WHERE s.work=w.id AND instr(lower(s.summary),lower(?))>0)"
-        +" OR EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=w.id AND "+ACTIVE+" AND (instr(lower(h.tag),lower(?))>0 OR "+condition(List.of(alias),inherited)+"))";
+        +" OR EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=w.id AND "+ACTIVE+" AND (instr(lower(h.tag),lower(?))>0 OR "+condition(names,inherited)+"))";
+    }
     var template=LibraryDao.WORKS.substring(START+6).replace("OR instr(lower(coalesce(w.authorSecUserId,'')),lower(:search)) > 0",more);
     var ix=template.indexOf("ORDER BY CASE");
     var match=PARAM.matcher(template.substring(0,ix));
@@ -123,6 +155,10 @@ final class AiIndex {
     sql.append(template,p,ix);
     if(!q.isEmpty()){args.addAll(List.of(q,q,alias));args.addAll(inherited);}
     if(call.argument("until") instanceof Number end && end.longValue()>0){sql.append(" AND w.savedAt<?");args.add(end.longValue());}
+    if(call.argument("boundRule") instanceof String ruleId){
+      sql.append(" AND ").append(Rule241.filtered(Boolean.TRUE.equals(call.argument("reviewOnly"))));
+      args.add(ruleId);
+    }
     if(Boolean.TRUE.equals(call.argument("favorite")))sql.append(" AND EXISTS(SELECT 1 FROM library_memberships m WHERE m.collectionId=1 AND m.workId=w.id)");
     sql.append(switch(Objects.toString(call.argument("state"),"")){
       case "pending" -> " AND NOT EXISTS(SELECT 1 FROM ai_state s WHERE s.work=w.id AND s.status NOT IN ('待分析','提取中','分析中','限流','旧队列待报价','预算不足，等待调整或重置'))";
@@ -130,9 +166,13 @@ final class AiIndex {
       case "done" -> " AND EXISTS(SELECT 1 FROM ai_state s WHERE s.work=w.id AND s.status='完成')";
       case "partial" -> " AND "+PARTIAL;
       case "ideas" -> " AND "+IDEAS;
-      case "empty" -> " AND "+DONE+" AND NOT "+PARTIAL+" AND NOT "+IDEAS+" AND NOT EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=w.id AND "+ACTIVE+")";
+      case "empty" -> " AND "+DONE+" AND NOT EXISTS(SELECT 1 FROM ai_state s WHERE s.work=w.id AND s.status NOT IN ('完成','已取消','已忽略','手动设置')) AND NOT "+IDEAS+" AND NOT EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=w.id AND "+ACTIVE+")";
       default -> "";
     });
+    if(call.argument("orderIds") instanceof List<?> members){
+      sql.append(" AND w.id IN (SELECT value FROM json_each(?))");
+      args.add(json.valueToTree(members).toString());
+    }
     if(call.argument("available") instanceof Boolean wanted){
       List<? extends Number> missing=call.argument("_missing");
       if(missing!=null&&!missing.isEmpty()){
@@ -153,7 +193,7 @@ final class AiIndex {
       if(all.size()<=1&&(any.isEmpty()||all.isEmpty())){
         sql.append(" AND (").append(condition(all.isEmpty()?any:all,args)).append(")");
       }else{
-        sql.append(same?" GROUP BY h.item,h.frame,h.atMs":" GROUP BY h.work").append(" HAVING 1");
+        sql.append(same?" GROUP BY h.item,"+POINT+",h.atMs":" GROUP BY h.work").append(" HAVING 1");
         for(String id:all)sql.append(" AND max(").append(condition(List.of(id),args)).append(")=1");
         if(!any.isEmpty())sql.append(" AND max(").append(condition(any,args)).append(")=1");
       }
@@ -182,15 +222,16 @@ final class AiIndex {
     boolean same=Boolean.TRUE.equals(call.argument("same"));
     String q=Objects.toString(call.argument("q"),"").trim();
     if(all.isEmpty()&&any.isEmpty()&&q.isEmpty())return;
+    var names=terms(call.argument("_display"),aliases);
     String term=aliases.path(q).asText(q).toLowerCase(Locale.ROOT);
     var ids=page.stream().map(w->w.get("id")).toArray();
     var frames=new HashMap<Long,Map<String,List<Map<String,Object>>>>();
-    for(var hit:rows("SELECT h.work,h.frame,h.item,h.slot,h.atMs,h.tag FROM ai_hit h WHERE h.work IN ("+marks(ids.length)+") AND h.manual=0 AND "+ACTIVE+" ORDER BY slot,atMs",ids)){
+    for(var hit:rows("SELECT h.work,h.frame,h.item,h.slot,h.atMs,h.tag,"+POINT+" point FROM ai_hit h WHERE h.work IN ("+marks(ids.length)+") AND h.manual=0 AND "+ACTIVE+" ORDER BY slot,atMs",ids)){
       String frame=(String)hit.get("frame");
       if(frame.isBlank()||frame.equals("*")||frame.startsWith("work:")||((long)hit.get("item"))<=0)continue;
       if(same&&(frame.startsWith("seq:")||Set.of("反差","变装","妆前妆后").contains(hit.get("tag"))))continue;
       frames.computeIfAbsent((Long)hit.get("work"),k->new LinkedHashMap<>())
-          .computeIfAbsent(hit.get("item")+":"+hit.get("atMs")+":"+hit.get("frame"),k->new ArrayList<>()).add(hit);
+          .computeIfAbsent(hit.get("item")+":"+hit.get("atMs")+":"+hit.remove("point"),k->new ArrayList<>()).add(hit);
     }
     for(var row:page){
       if(row.containsKey("match"))continue;
@@ -201,7 +242,7 @@ final class AiIndex {
         if(same&&(!tags.containsAll(all)||(!any.isEmpty()&&Collections.disjoint(tags,any))))continue;
         for(var hit:hits){
           String tag=hit.get("tag").toString();
-          if(all.contains(tag)||any.contains(tag)||all.contains(AiRules.PARENT.getOrDefault(tag,""))||any.contains(AiRules.PARENT.getOrDefault(tag,""))||(!term.isEmpty()&&tag.toLowerCase(Locale.ROOT).contains(term))){
+          if(all.contains(tag)||any.contains(tag)||all.contains(AiRules.PARENT.getOrDefault(tag,""))||any.contains(AiRules.PARENT.getOrDefault(tag,""))||names.contains(tag)||names.contains(AiRules.PARENT.getOrDefault(tag,""))||(!term.isEmpty()&&tag.toLowerCase(Locale.ROOT).contains(term))){
             row.put("match",hit);break;
           }
         }
