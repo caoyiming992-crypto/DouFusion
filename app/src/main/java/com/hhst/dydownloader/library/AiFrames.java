@@ -19,6 +19,7 @@ final class AiFrames {
     // A video may carry an independent cover child. Only content rows require an album index.
     var content=children.isEmpty()?List.of(root):children.stream()
         .filter(r->r.sourceKey==null||!r.sourceKey.endsWith("#cover")).toList();
+    if(content.isEmpty()&&root.type==CardType.VIDEO)content=List.of(root);
     for(var row:content){
       String key=row.sourceKey;
       if(key!=null&&key.endsWith("#cover"))continue;
@@ -38,9 +39,38 @@ final class AiFrames {
     }).toList();
   }
 
-  interface Consumer { void accept(ResourceEntity item,int slot,long ms,byte[] jpeg)throws IOException; }
+  private static List<Map<String,Object>> previewTrack(Context c,ResourceEntity row,boolean still){
+    return PreviewJob.frames(c,row).stream()
+        .filter(f->((long)f.get("atMs")<0)==still&&(long)f.get("item")==row.id).toList();
+  }
+
+  static Set<String> outstanding(AiLibrary ai,long work,com.fasterxml.jackson.databind.JsonNode saved)throws IOException{
+    var keys=new LinkedHashSet<String>();
+    if(!saved.path("repair").asBoolean()){
+      saved.path("missing").forEach(k->keys.add(k.asText()));
+      return keys;
+    }
+    var dao=ai.index.db.resourceDao();
+    var root=dao.getById(work);
+    if(root==null)throw new FileNotFoundException();
+    var settled=saved.path("paidTracks");
+    for(var source:sources(root,dao.getByParentId(work))){
+      for(boolean still:List.of(true,false)){
+        var item=still?source.still():source.video();
+        String suffix=still?":still":":motion";
+        if(item==null||settled.has(item.id+suffix))continue;
+        // The combined file can have supplied exactly this half of a logical
+        // live item when a separate original was inaccessible on the first run.
+        if(source.combined()==null||!settled.has(source.combined().id+suffix))keys.add(item.id+suffix);
+      }
+    }
+    return keys;
+  }
+
+  interface Consumer { void accept(ResourceEntity item,int slot,long ms,Bitmap image)throws IOException; }
   interface Guard {void check()throws IOException;}
-  static byte[] analyzeImage(Bitmap b)throws IOException{
+  static byte[] analyzeImage(Bitmap b)throws IOException{return encode(checked(b));}
+  private static Bitmap checked(Bitmap b)throws IOException{
     int lo=255,hi=0,first=b.getPixel(0,0);boolean uniform=true;
     for(int y=1;y<32;y+=2)for(int x=1;x<32;x+=2){
       int color=b.getPixel(b.getWidth()*x/32,b.getHeight()*y/32);
@@ -62,13 +92,17 @@ final class AiFrames {
       }
       if(blank){b.recycle();throw new IOException("空白画面");}
     }
-    return encode(b);
+    return b;
   }
   static byte[] encode(Bitmap b)throws IOException{
+    try{return jpeg(b);}finally{b.recycle();}
+  }
+  // The caller still owns the source (e.g. for lossless crops).
+  static byte[] jpeg(Bitmap b)throws IOException{
     try(var buf=new ByteArrayOutputStream()){
       if(!b.compress(Bitmap.CompressFormat.JPEG,83,buf))throw new IOException("无法编码画面");
       return buf.toByteArray();
-    }finally{b.recycle();}
+    }
   }
   private static MediaMetadataRetriever open(Context c,ResourceEntity row)throws IOException{
     return open(c,row,LibraryCopies.resolve(c,row));
@@ -84,23 +118,37 @@ final class AiFrames {
       if(SourceKeyUtils.liveIndex(row.sourceKey)>=0){
         var range=MotionPhotoWriter.findEmbeddedMp4Range(fd,pfd.getStatSize());
         if(range==null)throw new IOException("未找到实况片段");
-        retriever.setDataSource(fd,range.offset(),range.length());
-      }else retriever.setDataSource(fd);
+        attach(retriever,fd,range.offset(),range.length());
+      }else attach(retriever,fd,0,-1);
       return retriever;
     }catch(IOException|RuntimeException e){retriever.release();throw e;}
   }
-  static Bitmap frame(MediaMetadataRetriever r,long ms,int edge)throws IOException{
+  // MediaMetadataRetriever throws a plain RuntimeException for corrupt video tracks.
+  // Convert the failure at the decoder boundary so the next item can still run.
+  private static void attach(MediaMetadataRetriever retriever,FileDescriptor fd,long start,long length)throws IOException{
+    try{
+      if(length<0)retriever.setDataSource(fd);else retriever.setDataSource(fd,start,length);
+    }catch(SecurityException e){throw e;}
+    catch(RuntimeException e){throw new IOException("视频轨道无法读取",e);}
+  }
+  record Bounds(int width,int height){}
+  static Bounds bounds(MediaMetadataRetriever r,int edge){
     int w=Integer.parseInt(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
     int h=Integer.parseInt(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
     double scale=Math.min(1d,edge/(double)Math.max(w,h));
-    var b=r.getScaledFrameAtTime(ms*1000,MediaMetadataRetriever.OPTION_CLOSEST,
-        Math.max(1,(int)Math.round(w*scale)),Math.max(1,(int)Math.round(h*scale)));
+    return new Bounds(Math.max(1,(int)Math.round(w*scale)),Math.max(1,(int)Math.round(h*scale)));
+  }
+  static Bitmap frame(MediaMetadataRetriever r,long ms,int edge)throws IOException{
+    return frame(r,ms,bounds(r,edge));
+  }
+  static Bitmap frame(MediaMetadataRetriever r,long ms,Bounds target)throws IOException{
+    var b=r.getScaledFrameAtTime(ms*1000,MediaMetadataRetriever.OPTION_CLOSEST,target.width,target.height);
     if(b==null)throw new IOException("视频无法取帧");
     return b;
   }
-  static byte[] thumb(Context c,ResourceEntity row,long ms)throws IOException{
-    if(ms<0)return encode(LocalImage.decode(c,LibraryCopies.resolve(c,row),368));
-    try(var r=open(c,row)){return encode(frame(r,ms,368));}
+  static byte[] thumb(Context c,ResourceEntity row,long ms,int edge)throws IOException{
+    if(ms<0)return encode(LocalImage.decode(c,LibraryCopies.resolve(c,row),edge));
+    try(var r=open(c,row)){return encode(frame(r,ms,edge));}
   }
   interface Sink {void accept(ResourceEntity row,int slot,long ms,String track,byte[] jpeg)throws IOException;}
   static int uniform(int i,int n,int total){return n==1?0:(int)Math.round(i*(total-1d)/(n-1));}
@@ -108,32 +156,55 @@ final class AiFrames {
     return collect(ai,work,precision,allowPreview,guard,sink,Set.of(),new LinkedHashMap<>());
   }
   static String collect(AiLibrary ai,long work,String precision,boolean allowPreview,Guard guard,Sink sink,Set<String> only,Map<String,String> gaps)throws IOException{
+    return read(ai,work,precision,allowPreview,guard,(row,slot,ms,track,bitmap)->
+        sink.accept(row,slot,ms,track,encode(bitmap)),only,gaps);
+  }
+  interface View { void accept(ResourceEntity row,int slot,long ms,String track,Bitmap image)throws IOException; }
+  static String read(AiLibrary ai,long work,String precision,boolean allowPreview,Guard guard,View sink,Set<String> only,Map<String,String> gaps)throws IOException{
+    return read(ai,work,precision,allowPreview,guard,sink,only,gaps,null);
+  }
+  static String read(AiLibrary ai,long work,String precision,boolean allowPreview,Guard guard,View sink,Set<String> only,Map<String,String> gaps,Movement240 movement)throws IOException{
     var dao=ai.index.db.resourceDao();
     var root=dao.getById(work);
     if(root==null)throw new FileNotFoundException();
     var list=sources(root,dao.getByParentId(work));
     var book=ai.book();
     var c=ai.context;
+    int pending=only.isEmpty()?Math.max(0,root.childrenNum-list.size()):0;
+    if(!only.isEmpty())list=list.stream().filter(x->x.still()!=null&&only.contains(x.still().id+":still")
+        ||x.video()!=null&&only.contains(x.video().id+":motion")).toList();
     int slots=Math.min(list.size(),book.profile.path("albumMaxPerWork").asInt());
     int left=book.profile.path("maxTotalPerMixedWork").asInt(),missing=0,movies=0,shown=0;
     IOException last=null;
-    for(int i=0;i<slots;i++){
-      var source=list.get(uniform(i,slots,list.size()));
-      int quota=left/(slots-i);
+    int used=0;
+    for(int index=0;index<list.size();index++){
+      var source=list.get(index);
+      boolean selected=used<slots&&uniform(used,slots,list.size())==index;
+      int i=source.slot();
+      int quota=selected?left/(slots-used++):0;
       for(boolean still:List.of(true,false)){
         var row=still?source.still():source.video();
         if(row==null)continue;
         String key=row.id+(still?":still":":motion");
         if(!only.isEmpty()&&!only.contains(key))continue;
         if(!still)movies++;
-        if(quota<=0){missing++;continue;}
+        if(quota<=0){
+          missing++;
+          gaps.put(key,"第"+(i+1)+"项"+(still?"静态":"动态")+" · 本次采样额度已用完");
+          continue;
+        }
         guard.check();
         int n=0;
         int[] sent={0};
-        Sink pass=(r,s,ms,t,bytes)->{
-          try{sink.accept(r,s,ms,t,bytes);sent[0]++;}
+        boolean interrupted=false;
+        View pass=(r,s,ms,t,image)->{
+          try{sink.accept(r,s,ms,t,image);sent[0]++;}
           catch(AiLibrary.Halt h){throw h;}
           catch(IOException e){throw new UncheckedIOException(e);}
+          catch(IllegalStateException|IllegalArgumentException e){
+            throw new UncheckedIOException(new IOException("画面处理失败",e));
+          }
+          finally{if(!image.isRecycled())image.recycle();}
         };
         String issue="本地文件不可访问";
         try{
@@ -146,8 +217,11 @@ final class AiFrames {
         }
         if(ref==null||StorageReferenceUtils.isRemoteReference(ref)||!StorageReferenceUtils.exists(c,ref)){
           if(allowPreview){
-            long itemId=row.id;
-            var candidates=PreviewJob.frames(c,row).stream().filter(f->((long)f.get("atMs")<0)==still&&(long)f.get("item")==itemId).toList();
+            var candidates=previewTrack(c,row,still);
+            if(candidates.isEmpty()&&source.combined()!=null&&source.combined()!=row){
+              row=source.combined();
+              candidates=previewTrack(c,row,still);
+            }
             int take=Math.min(quota,Math.min(candidates.size(),still?1:book.cap(60000,precision)));
             for(int k=0;k<take;k++){
               guard.check();
@@ -156,14 +230,14 @@ final class AiFrames {
               if(bytes==null)continue;
               Bitmap preview=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length);
               if(preview==null)continue;
-              pass.accept(row,source.slot(),ms,"preview",analyzeImage(preview));n++;
+              pass.accept(row,source.slot(),ms,"preview",checked(preview));n++;
             }
           }
         }else if(still){
-          pass.accept(row,source.slot(),-1,"still",analyzeImage(LocalImage.decode(c,ref,book.profile.path("maxLongEdgePx").asInt())));n++;
+          pass.accept(row,source.slot(),-1,"still",checked(LocalImage.decode(c,ref,book.profile.path("maxLongEdgePx").asInt())));n++;
         }else{
-          n=AdaptiveFrames.video(c,row,source.slot(),book,precision,quota,guard,
-              (item,slot,ms,jpeg)->pass.accept(item,slot,ms,"frame",jpeg));
+          n=AdaptiveFrames.video(c,row,source.slot(),book,precision,quota,guard,movement,
+              (item,slot,ms,bitmap)->pass.accept(item,slot,ms,"frame",bitmap));
         }
         if(n==0&&ref!=null&&StorageReferenceUtils.exists(c,ref)){
           issue="抽帧无有效画面";
@@ -172,16 +246,16 @@ final class AiFrames {
         }catch(UncheckedIOException e){throw e.getCause();}
         catch(AiLibrary.Halt h){throw h;}
         catch(IOException|SecurityException|IllegalArgumentException|IllegalStateException e){
-          n=sent[0];issue=e instanceof SecurityException?"读取权限失效":e instanceof FileNotFoundException?"本地文件不可访问":
+          interrupted=true;n=sent[0];issue=e instanceof SecurityException?"读取权限失效":e instanceof FileNotFoundException?"本地文件不可访问":
               "空白画面".equals(e.getMessage())?"空白画面，未提交":"无法编码画面".equals(e.getMessage())?"图片编码失败":still?"静态图解码失败":"动态轨解码失败";
           last=new IOException(issue,e);
         }
-        if(n==0){missing++;gaps.put(key,"第"+(i+1)+"项"+(still?"静态":"动态")+" · "+issue);}
+        if(interrupted||n==0){missing++;gaps.put(key,"第"+(i+1)+"项"+(still?"静态":"动态")+" · "+issue);}
 
         left-=n;quota-=n;shown+=n;
       }
     }
     if(shown==0){if(last!=null)throw last;if(missing>0)throw new FileNotFoundException();throw new AiLibrary.Halt("信息不足");}
-    return precision+" · "+shown+" 帧 · "+slots+"/"+list.size()+" 项"+(movies>0?" · 视频局部采样":"")+(missing>0?" · 未覆盖 "+missing+" 轨":"");
+    return precision+" · "+shown+" 帧 · "+slots+"/"+(list.size()+pending)+" 项"+(pending>0?" · 未覆盖 "+pending+" 项，等待补轨":"")+(movies>0?" · 视频局部采样":"")+(missing>0?" · 未覆盖 "+missing+" 轨":"");
   }
 }

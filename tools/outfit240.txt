@@ -1,0 +1,72 @@
+_ |an ordinary object|an empty room|a park with trees|a beach|a group of people|a street|a plain colored background|a living room|a pet|a painting|a portrait of a face|a drawing|a laptop computer|a handbag|a close up of hands
+@bare|bare legs|a woman wearing a skirt with bare legs and no tights|bare skin in shadow|bare legs in sunlight and shade
+@trousers|black pants|black trousers|a pair of black jeans|black pants with pockets|baggy black pants
+@leggings|opaque black leggings|black yoga pants|a pair of athletic leggings|skin tight black leather pants
+@boots|black leather boots|shiny tall black boots|black high heeled boots
+@shade|a dark shadow cast on bare skin|strong sunlight casting shadows|bright reflective highlights on leather shoes|a backlit silhouette
+丝袜|sheer tights|nylon stockings|a woman wearing pantyhose|legs covered in sheer hosiery
+黑丝|sheer black tights|black pantyhose|black nylon stockings|a woman wearing a skirt and sheer black tights|semi transparent black stockings covering the legs
+白丝|white pantyhose|white nylon tights|legs in white stockings
+灰丝|gray sheer tights|gray nylon stockings
+肤色丝袜|nude sheer tights|beige pantyhose
+连裤袜|pantyhose|sheer pantyhose with closed feet
+网袜|fishnet tights|black fishnet stockings with open diamond net pattern
+长筒袜|knee high socks|long socks with visible cuffs
+过膝袜|over the knee socks|thigh high socks with a visible band
+短袜|ankle socks|short socks
+长靴|knee high boots|a woman wearing tall boots|thigh high boots
+短靴|ankle boots|short boots
+运动鞋|running shoes|a pair of sneakers
+高跟鞋|high heel pumps|stiletto heels
+瑜伽裤|yoga leggings|stretchy yoga pants for sports
+牛仔裤|blue denim jeans|a pair of denim jeans
+短裙|mini skirt|a short skirt above the knees
+百褶裙|pleated skirt|a short skirt with knife pleats
+连衣裙|a one piece dress|a woman wearing a dress
+裙装|a skirt|a skirt or dress
+衬衫|a collared button down shirt|a crisp shirt with buttons
+白衬衫|a white button down shirt|a white collared dress shirt
+紧身上衣|a tight fitted top|a skin tight long sleeve shirt
+吊带|spaghetti strap top|a camisole with thin shoulder straps
+露肩|an off shoulder top|an off the shoulder dress
+一字肩|straight off shoulder neckline|a bardot top
+眼镜|a face wearing eyeglasses|a person wearing spectacles
+黑框眼镜|black framed eyeglasses|thick black rim glasses
+耳饰|earrings|dangling earrings
+项圈|a choker necklace|a black choker
+西装|a tailored business suit|a formal blazer and matching trousers
+礼服|an evening gown|formal ball gown
+旗袍|a silk qipao|a traditional cheongsam dress
+汉服|traditional hanfu robes|a woman in hanfu
+运动装|athletic sportswear|an athletic tracksuit
+豹纹|leopard print clothing|leopard pattern fabric
+美食|a plate of food|a delicious meal|a bowl of noodles
+汽车|a car on a road|an automobile|a parked car
+宠物|a pet cat|a pet dog
+海边|a beach and the sea|a seashore
+健身房|exercise machines in a gym|a fitness center
+咖啡厅|a coffee shop interior|the interior of a cafe
+夜景|a city at night|nighttime city lights
+舞台|a concert stage|stage lights during a performance
+近景|close up of a face|a headshot
+全身构图|full length portrait|a person from head to toe
+对镜拍|a mirror selfie|a person taking a photograph in the mirror
+街拍|street style photography|street fashion
+逆光|a backlit portrait|a silhouette at sunset
+长发|long hair|long flowing hair
+短发|a short haircut|short hair
+马尾|a ponytail|hair tied back in a ponytail
+无框眼镜|rimless eyeglasses|frameless spectacles
+纹身|a visible tattoo|tattooed skin
+瑜伽|a yoga pose|a person practicing yoga
+足球|a soccer ball|a football on a field
+台球|a billiard table|a person playing pool
+数码|a laptop computer|a mobile phone
+动漫|a Japanese anime illustration|a cartoon drawing
+@denim|ripped jeans|distressed black denim jeans|a pair of black skinny jeans with torn knees|blue denim with rips at both knees
+@top|a striped top fitted to the body|a form fitting fitted short sleeve top|a fitted shirt
+@button|a collared shirt with buttons and a print|a printed shirt|a long sleeve button down shirt with a pattern
+@hosiery|semi sheer black pantyhose|a dark sheer nylon stocking|silky dark tights underneath a skirt|a pair of sheer black tights and heels|short black dress worn with black hosiery
+@costume|a dancer in a costume|an ornate gown with a shawl|a traditional folk dance costume|an Indian sari|a classical dance dress
+@stockings|a skirt and black tights|a black dress with semi-transparent black pantyhose|black tights with a sheer finish|a woman wearing black tights underneath a black skirt
+@bareboots|knee high boots over bare legs|a skirt and bare legs in dark shadows|opaque black leggings and boots|shiny black trousers

@@ -52,6 +52,91 @@ public class PrivateLibraryTest {
     assertFalse(p.getBoolean("backfill",false));
     assertTrue(idx.value("SELECT count(*) FROM preview_frames WHERE atMs=-1")>=2500);
   }
+  @Test public void mislinked()throws Exception{
+    PreviewJob.command(c,"mode",1);
+    var still=new File(c.getFilesDir(),"alternate.jpg");
+    byte[][] options=new byte[2][];
+    for(int n=0;n<2;n++){
+      var out=new ByteArrayOutputStream();
+      var bitmap=Bitmap.createBitmap(144,256,Bitmap.Config.ARGB_8888);
+      bitmap.eraseColor(n==0?Color.BLUE:Color.RED);
+      assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG,92,out));bitmap.recycle();
+      options[n]=Arrays.copyOf(out.toByteArray(),8192);
+    }
+    Files.write(still.toPath(),options[0]);
+    var root=add(0,"",still,false);
+    var row=add(root.id,"#image:0",still,false);
+    PreviewJob.save(c,row,-1,0,BitmapFactory.decodeFile(still.getAbsolutePath()),PreviewJob.prefs(c).getLong("previewEpoch",0));
+    idx.manual(List.of(root.id),"蓝色",1);
+    Files.delete(still.toPath());
+    var cv=new ContentValues();cv.put("_display_name","relate-"+UUID.randomUUID()+".jpg");cv.put("mime_type","image/jpeg");
+    var resolver=c.getContentResolver();
+    var picked=resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,cv);
+    try{
+      try(var out=resolver.openOutputStream(picked)){out.write(options[1]);}
+      String refused="";
+      try{LibraryCopies.importPicked(c,row.id,picked);}catch(com.hhst.dydownloader.util.OriginalStore.Rejected expected){refused=expected.getMessage();}
+      boolean accepted=LibraryCopies.copy(c,row)!=null;
+      Save240Test.event("linkGuard","reason",refused,"wrong",accepted,"bytes",row.sizeBytes,"preserved",PreviewJob.read(c,row.id,-1)!=null);
+      assertFalse(accepted);assertFalse(refused.isBlank());
+      try(var out=resolver.openOutputStream(picked,"wt")){out.write(options[0]);}
+      LibraryCopies.importPicked(c,row.id,picked);
+      assertArrayEquals(options[0],Files.readAllBytes(LibraryCopies.copy(c,row).toPath()));
+      assertNotNull(PreviewJob.read(c,row.id,-1));
+      assertEquals(1,idx.value("SELECT count(*) FROM ai_hit WHERE work=? AND manual=1 AND tag='蓝色'",root.id));
+    }finally{resolver.delete(picked,null,null);}
+  }
+  @Test public void sampledOriginal()throws Exception{
+    PreviewJob.command(c,"mode",1);
+    var original=Save240Test.fixture(Save240Test.VIDEO);
+    var rootDir=new File(c.getFilesDir(),"download-staging");
+    assertTrue(rootDir.isDirectory()||rootDir.mkdirs());
+    var stage=new File(rootDir,"verified.mp4");
+    Files.write(stage.toPath(),original);
+    var target=new File(c.getFilesDir(),"unavailable.mp4");
+    var parent=add(0,"",target,true);
+    var row=add(parent.id,"#video:0",target,true);
+    idx.write("UPDATE resources SET sizeBytes=? WHERE id=?",original.length,row.id);
+    var sample=LibraryCopies.sample(stage);
+    PreviewJob.saved(c,Map.of(row.downloadPath,stage));
+    runPreview();
+    Recovery240Test.await("stored sample",()->idx.value("SELECT 1 FROM df_source_sample WHERE item=? AND sample=?",row.id,sample)==1);
+    assertFalse(stage.exists());
+    var cv=new ContentValues();cv.put("_display_name","source-"+UUID.randomUUID()+".mp4");cv.put("mime_type","video/mp4");
+    var resolver=c.getContentResolver();
+    var picked=resolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,cv);
+    try{
+      var other=original.clone();other[other.length/2]^=1;
+      try(var out=resolver.openOutputStream(picked)){out.write(other);}
+      String rejected="";
+      try{LibraryCopies.importPicked(c,row.id,picked);}catch(com.hhst.dydownloader.util.OriginalStore.Rejected bad){rejected=bad.getMessage();}
+      assertTrue(rejected,rejected.contains("内容不符"));
+      try(var out=resolver.openOutputStream(picked,"wt")){out.write(original);}
+      LibraryCopies.importPicked(c,row.id,picked);
+      var linked=LibraryCopies.copy(c,idx.db.resourceDao().getById(row.id));
+      assertArrayEquals(original,Files.readAllBytes(linked.toPath()));
+      PreviewJob.command(c,"clear",0);
+      long stamps=idx.value("SELECT count(*) FROM df_source_sample");
+      Save240Test.event("sourceGuard","rejected",rejected,"original",original.length,"retained",linked.length(),"afterClear",stamps);
+      assertEquals(0,stamps);assertEquals(original.length,linked.length());
+    }finally{resolver.delete(picked,null,null);}
+  }
+  @Test public void reparent()throws Exception{
+    var still=new File(c.getFilesDir(),"alt.jpg");
+    var old=add(0,"",still,false);var next=add(0,"9",still,false);
+    var child=add(old.id,"#image:0",still,false);
+    idx.manual(List.of(old.id),"蓝色",1);
+    idx.write("INSERT INTO ai_hit VALUES(?,?,0,-1,0,'汽车','local:f1','old')",old.id,child.id);
+    idx.write("INSERT INTO df_dry(batch,id,spec,signature,expires,total,stage,state,token) VALUES(55,'r','{}','before',1,2,'试运行','待确认','hold')");
+    for(long key:List.of(old.id,next.id))idx.write("INSERT INTO df_dry_item VALUES(55,?,'v1','{\"ok\":true}','{\"result\":\"old\"}',0,'已试')",key);
+    idx.write("UPDATE resources SET parentId=? WHERE id=?",next.id,child.id);
+    var values=idx.rows("SELECT work,dirty,result,prior FROM df_dry_item");
+    Save240Test.event("reparent","bound",values,"visible",idx.rows("SELECT work,tag FROM ai_hit"));
+    assertEquals(2,idx.value("SELECT count(*) FROM df_dry_item WHERE result IS NULL AND dirty=1 AND json_extract(prior,'$.result')='{}'"));
+    assertEquals(0,idx.value("SELECT count(*) FROM ai_hit WHERE work=? AND manual=0",old.id));
+    assertEquals(1,idx.value("SELECT count(*) FROM ai_hit WHERE work=? AND tag='蓝色' AND manual=1",old.id));
+    assertEquals(2,idx.value("SELECT count(*) FROM df_media WHERE revision=1"));
+  }
   @Test public void labPolicy(){
     var extra=InstrumentationRegistry.getArguments();
     var prefs=c.getSharedPreferences("ai_library_OpenAI",0);

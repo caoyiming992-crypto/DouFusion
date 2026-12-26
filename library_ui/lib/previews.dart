@@ -10,18 +10,74 @@ class PreviewSettings extends StatefulWidget {
 class _PreviewSettingsState extends State<PreviewSettings> {
   Store get store => widget.store;
   RowData data = {};
+  int revision = 0;
+  bool sending = false;
+
   @override
   void initState() {
     super.initState();
+    store.changes.addListener(changed);
     read();
   }
 
-  Future<void> read() async {
-    final result = _map(await Store.call('previewSettings'));
-    if (mounted) setState(() => data = result);
+  @override
+  void dispose() {
+    store.changes.removeListener(changed);
+    super.dispose();
+  }
+
+  void changed() {
+    final event = store.changes.value;
+    if (event.contains('availability') || event.contains('preview_ready')) {
+      read();
+    } else if (event.contains('preview_progress')) {
+      read(progress: data.isNotEmpty);
+    }
+  }
+
+  Future<void> read({bool progress = false}) async {
+    final request = ++revision;
+    try {
+      final result = _map(
+        await Store.call('previewSettings', {'progress': progress}),
+      );
+      if (mounted && request == revision)
+        setState(() => data = {...data, ...result});
+    } on PlatformException catch (e) {
+      if (mounted && request == revision) {
+        setState(
+          () => data = {...data, 'warning': e.message ?? '无法读取预览状态，请刷新'},
+        );
+      }
+    }
+  }
+
+  String get summary {
+    final done = number(data, 'done');
+    final total = number(data, 'total');
+    final added = number(data, 'added');
+    final skipped = number(data, 'skipped');
+    if (data['backfill'] == true) {
+      final note = data['paused'] == true
+          ? '已暂停'
+          : label(data, 'wait', total == 0 ? '正在准备' : '正在补存');
+      return '$note · 已检查 $done/${total > 0 ? total : "…"} 个文件\n已补存 $added · 跳过 $skipped';
+    }
+    if (done == 0 && data['finished'] == true) return '已检查，当前没有可补存的本地文件';
+    if (done == 0 && skipped == 0) return '只补缺失画面，已有预览不重复生成';
+    return '已检查 $done 个文件 · 已补存 $added · 跳过 $skipped';
   }
 
   Future<void> send(String key, [int v = 0]) async {
+    if (key == 'enableHistory' &&
+        !await _confirmCopy(
+          context,
+          store,
+          '开启永久预览？',
+          '会为已有和新下载的作品保存预览。原件移入私密相册后，应用内仍可查看这些画面。不会复制完整原件。',
+          '开启并补存',
+        ))
+      return;
     if (key == 'mode' &&
         v == 2 &&
         !await _confirmCopy(
@@ -41,13 +97,18 @@ class _PreviewSettingsState extends State<PreviewSettings> {
           '删除预览',
         ))
       return;
-    if (!mounted) return;
-    if (key == 'lock') {
-      await action(context, 'libraryLock', {'value': v == 1});
-    } else {
-      await action(context, 'previewAction', {'action': key, 'value': v});
+    if (!mounted || sending) return;
+    sending = true;
+    try {
+      if (key == 'lock') {
+        await action(context, 'libraryLock', {'value': v == 1});
+      } else {
+        await action(context, 'previewAction', {'action': key, 'value': v});
+      }
+      if (mounted) await read();
+    } finally {
+      sending = false;
     }
-    await read();
   }
 
   Widget menu(String title, String key, Map<int, String> choices) => LibraryRow(
@@ -159,19 +220,21 @@ class _PreviewSettingsState extends State<PreviewSettings> {
                             if (data['backfill'] == true)
                               row(
                                 paused ? '继续补存' : '暂停补存',
-                                '已扫描至记录 ${data["cursor"]} · 跳过 ${data["skipped"]} 项',
+                                summary,
                                 'pause',
                                 paused ? 0 : 1,
                               )
                             else ...[
-                              row(
-                                '补存历史预览',
-                                '仅补缺失 · 上次跳过 ${data["skipped"]} 项',
-                                'history',
-                              ),
+                              row('补存历史预览', summary, 'history'),
                               row('按新设置重新生成', '仅更新本地可读的作品', 'regenerate'),
                             ],
                           ],
+                          if (mode == 0)
+                            row(
+                              '补存历史预览',
+                              '当前仅保留索引。点此开启永久预览并补存。',
+                              'enableHistory',
+                            ),
                           if (label(data, 'warning').isNotEmpty)
                             LibraryRow(title: Text(label(data, 'warning'))),
                           row('删除永久预览', '不删除作品、相册文件或完整副本', 'clear'),

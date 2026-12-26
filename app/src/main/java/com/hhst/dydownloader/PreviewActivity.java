@@ -83,6 +83,10 @@ public class PreviewActivity extends AppCompatActivity {
   private int watchPos,watchElapsed;
   private boolean watchSent;
   public static boolean launch(Context context, ResourceItem item,List<ResourceItem> siblings,int seekMs,long work) {
+    return launch(context,item,siblings,seekMs,work,false,false);
+  }
+
+  public static boolean launch(Context context,ResourceItem item,List<ResourceItem> siblings,int seekMs,long work,boolean paused,boolean training) {
     if (context == null || item == null) {
       return false;
     }
@@ -103,10 +107,13 @@ public class PreviewActivity extends AppCompatActivity {
             .putExtra(EXTRA_TYPE, type)
             .putExtra(EXTRA_SOURCE, source);
     intent.putExtra("tasteWork",work);
-    intent.putExtra("training",seekMs==-23);
+    intent.putExtra("training",training||seekMs==-23);
+    intent.putExtra("frozen",paused);
+    if(item.id()!=null)intent.putExtra("child",item.id().longValue());
     if(seekMs>=-1)intent.putExtra("matchMs",seekMs);
     if ("image".equals(type) && siblings != null && !siblings.isEmpty()) {
       ArrayList<String> imageSources = new ArrayList<>();
+      ArrayList<Long> imageIds=new ArrayList<>();
       ArrayList<String> liveSources = new ArrayList<>();
       int initialIndex = 0;
       for (ResourceItem candidate : siblings) {
@@ -120,11 +127,13 @@ public class PreviewActivity extends AppCompatActivity {
         if (candidate.key().equals(item.key())) {
           initialIndex = imageSources.size();
         }
+        imageIds.add(candidate.id()==null?0L:candidate.id());
         imageSources.add(candidateSource);
         liveSources.add(resolveLivePreviewSource(candidate));
       }
       if (!imageSources.isEmpty()) {
         intent.putExtra(EXTRA_SOURCE, imageSources.get(initialIndex));
+        intent.putExtra("imageIds",imageIds.stream().mapToLong(Long::longValue).toArray());
         intent.putStringArrayListExtra(EXTRA_IMAGE_SOURCES, imageSources);
         intent.putStringArrayListExtra(EXTRA_LIVE_SOURCES, liveSources);
         intent.putExtra(EXTRA_INITIAL_INDEX, initialIndex);
@@ -209,11 +218,12 @@ public class PreviewActivity extends AppCompatActivity {
   private int bufferedPosition;
   private boolean isScrubbing;
   private boolean videoPrepared;
-  private boolean resumePlaybackOnResume;
+  private boolean resumePlaybackOnResume,initialSeek;
   private int lastPlaybackPosition;
 
   private List<String> imageSourcesList = List.of();
   private List<String> liveSourcesList = List.of();
+  private TextView lesson;
   private MediaPlayer motionPlayer;
   private Surface motionSurface;
   private int activeMotionPosition = -1;
@@ -266,6 +276,19 @@ public class PreviewActivity extends AppCompatActivity {
     if(editing>0){
       TextView edit=findViewById(R.id.previewEdit);
       edit.setVisibility(View.VISIBLE);
+      lesson=findViewById(R.id.previewTeach);
+      if(!previewIsVideo)lesson.setVisibility(View.VISIBLE);
+      lesson.setOnClickListener(v->{
+        if(previewIsVideo&&(!videoPrepared||isScrubbing))return;
+        long[] ids=getIntent().getLongArrayExtra("imageIds");
+        long item=ids==null?getIntent().getLongExtra("child",0):ids[currentPageIndex];
+        boolean motion=motionPlaying&&motionPlayer!=null;
+        int ms=previewIsVideo?videoView.getCurrentPosition():motion?motionPlayer.getCurrentPosition():-1;
+        setResult(RESULT_OK,new Intent().putExtra("lesson",editing).putExtra("item",item)
+          .putExtra("seek",ms).putExtra("video",previewIsVideo)
+          .putExtra("training",getIntent().getBooleanExtra("training",false)));
+        finish();
+      });
       edit.setOnClickListener(v->{setResult(RESULT_OK,new Intent().putExtra("editWork",editing));finish();});
     }
 
@@ -296,6 +319,7 @@ public class PreviewActivity extends AppCompatActivity {
             mp -> {
               videoPrepared = true;
               previewPlayer = mp;
+              initialSeek = false;
               mp.setLooping(repeatVideo&&!getIntent().getBooleanExtra("training",false));
               if (previewSpeed != 1f) applyPreviewSpeed();
 
@@ -316,11 +340,20 @@ public class PreviewActivity extends AppCompatActivity {
               durationTime.setText(formatTime(videoDuration));
               updateProgressViews(progressBar, 0);
               if (lastPlaybackPosition > 0) {
-                videoView.seekTo(lastPlaybackPosition);
                 currentTimeView.setText(formatTime(lastPlaybackPosition));
               }
-              resumePlaybackOnResume = true;
-              startVideoPlaybackIfNeeded();
+              resumePlaybackOnResume = !getIntent().getBooleanExtra("frozen",false);
+              if(!resumePlaybackOnResume){
+                // Seek to an output frame even at zero. Rendering while paused must not start playback.
+                mp.setOnSeekCompleteListener(player->{
+                  player.setOnSeekCompleteListener(null);
+                  status.setVisibility(View.GONE);
+                  updateProgressViews(progressBar,player.getCurrentPosition());
+                });
+                mp.seekTo(Math.max(0,lastPlaybackPosition),MediaPlayer.SEEK_CLOSEST);
+                lastPlaybackPosition=0;
+                updatePlaybackUi(videoView,playPauseButton,controls,closeButton);
+              }else startVideoPlaybackIfNeeded();
             });
         videoView.setVideoURI(resolveUri(source));
         videoView.setOnCompletionListener(mp -> {
@@ -332,6 +365,7 @@ public class PreviewActivity extends AppCompatActivity {
         findViewById(R.id.previewPlaybackOptions).setOnClickListener(v -> showPlaybackOptions());
         View.OnClickListener togglePlayback =
             v -> {
+              if(initialSeek)return;
               if (videoView.isPlaying()) {
                 lastPlaybackPosition = Math.max(0, videoView.getCurrentPosition());
                 resumePlaybackOnResume = false;
@@ -473,6 +507,7 @@ public class PreviewActivity extends AppCompatActivity {
               if (position != activeMotionPosition) {
                 stopMotionPlayback();
               }
+              if(position!=currentPageIndex)getIntent().removeExtra("matchMs");
               currentPageIndex = position;
               updateGalleryOverlayForPage(position);
             }
@@ -691,7 +726,8 @@ public class PreviewActivity extends AppCompatActivity {
             }
             fitTextureViewToContainer(
                 holder.motionView, holder.itemView, mp.getVideoWidth(), mp.getVideoHeight());
-            int target=getIntent().getIntExtra("matchMs",-1);
+            int target=activeMotionPosition==getIntent().getIntExtra(EXTRA_INITIAL_INDEX,0)
+                ?getIntent().getIntExtra("matchMs",-1):-1;
             if(target>=0){mp.seekTo(target,MediaPlayer.SEEK_CLOSEST);getIntent().removeExtra("matchMs");}
             mp.start();
             holder.motionView.animate().alpha(1f).setDuration(150L).start();
@@ -879,6 +915,7 @@ public class PreviewActivity extends AppCompatActivity {
   private void setChromeVisibility(View controls, View closeButton, boolean visible) {
     animateVisibility(controls, visible);
     animateVisibility(closeButton, visible);
+    if(lesson!=null)animateVisibility(lesson,visible&&!videoView.isPlaying());
   }
 
   private void animateVisibility(View view, boolean visible) {
@@ -933,13 +970,21 @@ public class PreviewActivity extends AppCompatActivity {
   }
 
   private void startVideoPlaybackIfNeeded() {
-    if (videoView == null || !videoPrepared || !resumePlaybackOnResume || !hasWindowFocus()) {
+    if (videoView == null || !videoPrepared || initialSeek || !resumePlaybackOnResume || !hasWindowFocus() || !getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
       return;
     }
     if (lastPlaybackPosition > 0) {
-      videoView.seekTo(lastPlaybackPosition);
+      initialSeek=true;
+      previewPlayer.setOnSeekCompleteListener(player->{
+        player.setOnSeekCompleteListener(null);
+        if(player!=previewPlayer||isFinishing()||isDestroyed())return;
+        initialSeek=false;
+        lastPlaybackPosition=0;
+        startVideoPlaybackIfNeeded();
+      });
+      previewPlayer.seekTo(lastPlaybackPosition,MediaPlayer.SEEK_CLOSEST);
       currentTimeView.setText(formatTime(lastPlaybackPosition));
-      lastPlaybackPosition = 0;
+      return;
     }
     videoView.start();
     updatePlaybackUi(videoView, playPauseButton, controls, closeButton);
@@ -950,6 +995,7 @@ public class PreviewActivity extends AppCompatActivity {
     if (videoView == null || !videoPrepared) {
       return;
     }
+    if(initialSeek)return;
     resumePlaybackOnResume = videoView.isPlaying();
     lastPlaybackPosition = Math.max(0, videoView.getCurrentPosition());
     if (videoView.isPlaying()) {
@@ -1015,7 +1061,7 @@ public class PreviewActivity extends AppCompatActivity {
   protected void onResume() {
     super.onResume();
     hideSystemBars();
-    startVideoPlaybackIfNeeded();
+    if(videoView!=null)videoView.post(this::startVideoPlaybackIfNeeded);
   }
 
   @Override
@@ -1163,4 +1209,3 @@ public class PreviewActivity extends AppCompatActivity {
     }
   }
 }
-

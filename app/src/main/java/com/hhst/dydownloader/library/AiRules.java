@@ -64,6 +64,10 @@ final class AiRules {
       ObjectNode r=raw.deepCopy();
       if(vocab.path("自定义").has(id))r.put("include",vocab.path("自定义").path(id).asText()).put("custom",true);
       if(vocab.path("受限风格").has(id)&&!r.path("mode").asText().equals("adult"))r.put("mode","adult");
+      // The legacy spelling 跳舞舞蹈 canonicalizes before the supplemental
+      // rules are installed. It must still use ordered evidence.
+      if(id.equals("舞蹈")&&r.path("mode").asText().equals("visual")&&!r.path("custom").asBoolean())
+        r.put("mode","sequence").put("minEvidence",Math.max(2,r.path("minEvidence").asInt()));
       rules.set(id,r);
     }
     for(String tag:List.of("双人舞","豹纹","双人造型反差","舞蹈")){
@@ -107,31 +111,53 @@ final class AiRules {
     }
     return profile.path("profiles").path(precision).get(i).asInt();
   }
+  private static final Set<String> SINGLE=Set.of("left","right","center");
   static boolean supports(String label,JsonNode hit,boolean sequence){
     String signal=hit.path("signal").asText(),who=hit.path("subject").asText();
     boolean pair=who.equals("pair"),same=sequence&&hit.path("continuity").asText().equals("same")
         &&Set.of("left","right","center").contains(who);
     if(signal.equals("unclear"))return false;
-    if(PARENT.getOrDefault(label,label).equals("丝袜"))return signal.equals("fabric");
+    boolean motion=sequence&&hit.path("continuity").asText().equals("same")&&(same||pair||who.equals("group"));
+    if(label.equals("连裤袜"))return signal.equals("fabric")&&hit.path("basis").asText().matches(".*(?:商品标识|包装|商品标签|一体裤腰|腰袜一体).*");
+    if(PARENT.getOrDefault(label,label).equals("丝袜")||label.equals("网袜")||label.equals("短丝袜"))return signal.equals("fabric");
     return switch(label){
       case "变装"->same&&Set.of("wardrobe","wardrobeContrast").contains(signal);
       case "变装反差","清纯反差","职业装反差","甜酷反差"->same&&signal.equals("wardrobeContrast");
       case "双人造型反差"->!sequence&&pair&&signal.equals("outfitContrast")&&hit.path("continuity").asText().equals("simultaneous");
-      case "双人舞"->sequence&&pair&&signal.equals("duet");
-      case "手势舞","舞蹈"->sequence&&Set.of("duet","dance").contains(signal);
-      case "唱歌"->sequence&&signal.equals("vocal");
+      case "双人舞"->motion&&pair&&signal.equals("duet");
+      case "手势舞","舞蹈"->motion&&Set.of("duet","dance").contains(signal);
+      case "唱歌"->motion&&signal.equals("vocal");
       case "豹纹"->signal.equals("pattern");
       default->true;
     };
+  }
+  static boolean contradiction(String tag,String basis){
+    if(!contradiction(basis))return false;
+    // A separate negative clause about the background doesn't negate the
+    // observed object. An unqualified denial still rejects the whole claim.
+    String subject=switch(tag){
+      case "美食" -> "食物|主菜|正餐|美食|餐点|菜品|成品菜|食材";
+      case "黑丝","丝袜","白丝","灰丝","肤色丝袜","连裤袜" -> "丝袜|袜面|织物|透感|袜缘|包覆|"+tag;
+      case "手势舞","舞蹈","双人舞" -> "编排|舞|节奏|动作";
+      default -> java.util.regex.Pattern.quote(tag);
+    };
+    var about=java.util.regex.Pattern.compile(subject);
+    boolean supported=false;
+    for(String part:basis.split("[，。；,;]")){
+      if(!contradiction(part)){
+        if(about.matcher(part).find())supported=true;
+      }else if(about.matcher(part).find()||!part.matches(".*(?:餐巾|背景|水印|文字|字幕|路人|镜头移动|装饰|招牌|配饰|餐具|菜单).*"))return true;
+    }
+    return !supported;
   }
   static boolean contradiction(String basis){
     // A specific exclusion of trousers / shadows is evidence about confounders, not denial of hosiery.
     return NEGATIVE.matcher(basis.replace("没有裤缝","").replace("并非长裤","").replace("并非阴影","")).find();
   }
   private static final java.util.regex.Pattern NEGATIVE=java.util.regex.Pattern.compile(
-    "未见|未能|看不出|不支持|未发现|未观察|并非|没有|缺[乏少]|不确定|无法|不足|不明显|不成立|不能确认|仅有?摆姿|只是摆姿|仅对口型|无.{0,12}(变化|对照|反转|演唱|换装|依据|证据)|(?i)\\b(no|not|unclear|without|insufficient)\\b");
+    "(?:不是|未穿|不穿|没穿|无|并无)(?:任何|明显|可见|黑色|白色)?(?:黑丝|白丝|灰丝|丝袜|袜面|网袜|连裤袜|舞蹈|手势舞|演唱|变装)|未见|未能|看不出|不支持|未发现|未观察|并非|没有|缺[乏少]|不确定|无法|不足|不明显|不成立|不能确认|仅有?摆姿|只是摆姿|仅对口型|无.{0,12}(变化|对照|反转|演唱|换装|依据|证据)|(?i)\\b(no|not|unclear|without|insufficient)\\b");
   static boolean proved(String tag,JsonNode h,boolean seq){
-    if(!"present".equals(h.path("verdict").asText())||contradiction(h.path("basis").asText())||!supports(tag,h,seq))return false;
+    if(!"present".equals(h.path("verdict").asText())||contradiction(tag,h.path("basis").asText())||!supports(tag,h,seq))return false;
     String proof=h.path("proof").asText();
     return switch(tag){
       case "变装" -> Set.of("clothes_changed","style_reversal").contains(proof);
@@ -173,7 +199,7 @@ final class AiRules {
       ((ObjectNode)schema.at("/properties/hits/items/properties/frames/items")).set("enum",json.valueToTree(lookup.keySet()));
       var instructions=prompt.replace("{{FRAME_MANIFEST}}",manifest.toString()).replace("{{ALLOWED_RULES}}",allowed.toString())
           .replace("{{OUTPUT_SCHEMA}}","随请求提供的结构")
-          +" 每条数组依次为命中条件、排除条件、最少证据数和模式。对照和动作需 sequence，人物不一致、证据数不足或冲突请跳过。adult 只描述合规的受限作品风格，年龄有疑问、混龄或幼态情境一律跳过。不得用外貌或服装判断年龄。";
+          +" 每条数组依次为命中条件、排除条件、最少证据数和模式。对照和动作需 sequence，人物不一致、证据数不足或冲突请跳过。adult 只描述合规的受限作品风格，年龄有疑问、混龄或幼态情境一律跳过。不得用外貌或服装判断年龄。先检查全部输入，任一帧年龄存疑时跳过整件，summary 只填 age_uncertain，hits 为空数组，不附其他信息。";
       return Vision.request(model,instructions,schema,allowed,false,frames,images);
     }
     boolean ordered(List<JsonNode> list){
@@ -193,6 +219,8 @@ final class AiRules {
     ObjectNode validate(JsonNode data){return decode(data,true);}
     ObjectNode decode(JsonNode data,boolean strict){
       require(data!=null&&data.isObject());
+      if(Observe241.skip(data))return (ObjectNode)data;
+      if(Observe241.reportedSkip(data))return Observe241.stopped();
       String caption=data.path("summary").asText("").strip();
       boolean malformed=!data.path("hits").isArray();
       require(!malformed||(!strict&&!caption.isBlank()&&!weak));
@@ -202,16 +230,36 @@ final class AiRules {
       var raw=result.putArray("raw");
       int skipped=malformed?1:0;
       var seen=new HashSet<String>();
-      var denied=new HashSet<String>();
+      var denied=new HashMap<String,Map<String,Set<String>>>();
+      var negative=result.putArray("negative");
       for(var h:data.path("hits")){
         String k=h.path("tag").asText();
-        if(keys.containsKey(k)&&(Set.of("absent","uncertain","not_observable").contains(h.path("verdict").asText())||contradiction(h.path("basis").asText())))denied.add(k);
+        if(!keys.containsKey(k)||!h.path("frames").isArray())continue;
+        if(Set.of("absent","uncertain","not_observable").contains(h.path("verdict").asText())||contradiction(keys.get(k),h.path("basis").asText())){
+          for(var ref:h.path("frames"))if(lookup.containsKey(ref.asText()))
+            if(denied.computeIfAbsent(keys.get(k),x->new HashMap<>()).computeIfAbsent(ref.asText(),x->new HashSet<>()).add(h.path("subject").asText()))
+              negative.addObject().put("tag",keys.get(k)).put("id",ref.asText()).put("subject",h.path("subject").asText());
+        }
       }
       for(var hit:data.path("hits")){
         String key=hit.path("tag").asText(),label=keys.get(key);
         var decision=decisions.addObject().put("tag",label==null?"未授权词":label);
-        if(denied.contains(key)&&Set.of("present","absent","uncertain","not_observable").contains(hit.path("verdict").asText())){
-          decision.put("reason",contradiction(hit.path("basis").asText())?"依据否定或不确定":"判定非肯定或存在冲突");
+        var cited=decision.putArray("frames");
+        for(var e:hit.path("frames"))if(lookup.containsKey(e.asText()))cited.add(e.asText());
+        var blocked=new HashSet<String>();
+        String actor=hit.path("subject").asText();
+        // A denial of the parent on the same actor rules out a more specific claim, not the other way round.
+        for(String term=label;term!=null;term=PARENT.get(term)){
+          var refs=denied.get(term);
+          if(refs==null)continue;
+          for(var e:cited)for(String other:refs.getOrDefault(e.asText(),Set.of()))
+            if(actor.equals(other)||!SINGLE.contains(actor)||!SINGLE.contains(other))blocked.add(e.asText());
+        }
+        boolean conflict=!blocked.isEmpty();
+        if(label!=null&&Set.of("present","absent","uncertain","not_observable").contains(hit.path("verdict").asText())
+            &&(!hit.path("verdict").asText().equals("present")||contradiction(label,hit.path("basis").asText())||
+               conflict&&(hit.path("evidenceKind").asText().equals("sequence")||cited.size()==1))){
+          decision.put("reason",contradiction(label,hit.path("basis").asText())?"依据否定或不确定":"判定非肯定或同画面存在冲突");
           result.withArray("excluded").add(label);continue;
         }
         var rule=label==null?null:rules.get(label);
@@ -231,11 +279,19 @@ final class AiRules {
           if(ref.isTextual()&&frame!=null&&!list.contains(frame))list.add(frame);
         }
         String mode=rule.path("mode").asText();
-        if(label.equals("手势舞")&&list.stream().anyMatch(f->!"frame".equals(f.path("track").asText()))){decision.put("reason","手势编排需要同一视频连续画面");skipped++;continue;}
+        if(Set.of("手势舞","舞蹈","双人舞","唱歌").contains(label)&&list.stream().anyMatch(f->!"frame".equals(f.path("track").asText()))){decision.put("reason","动作需要同一视频连续画面");skipped++;continue;}
         if(list.size()!=ids.size()||list.size()<rule.path("minEvidence").asInt()||
             (seq?(weak||!ordered(list)):(mode.equals("sequence")||rule.path("minEvidence").asInt()>1))){
           decision.put("reason",list.size()!=ids.size()?"画面编号重复或不属于本批":list.size()<rule.path("minEvidence").asInt()?"有效画面不足":"轨道、主体或顺序不符");
           skipped++;continue;
+        }
+        if(conflict){
+          list.removeIf(frame->blocked.contains(frame.path("id").asText()));
+          if(list.size()<rule.path("minEvidence").asInt()){
+            decision.put("reason","排除冲突画面后缺少证据");
+            skipped++;continue;
+          }
+          decision.put("conflictsRemoved",true);
         }
         decision.put("reason",weak||mode.equals("adult")||mode.equals("style")?"仅建议，待人工确认":"证据通过");
         for(var frame:list){

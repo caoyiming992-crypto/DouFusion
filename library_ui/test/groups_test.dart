@@ -225,6 +225,21 @@ void main() {
       );
     },
   );
+  testWidgets('routed settings follow persisted glass value without re-entry', (t) async {
+    await boot(t, (s) => SettingsPage(store: s));
+    Rect? track;
+    for (final (choice, value) in [('标准','standard'),('关闭','off'),('Ultra','ultra')]) {
+      final group = find.ancestor(of:find.text('Ultra'),matching:find.byType(prism.SegmentedControl<String>));
+      await t.ensureVisible(group);
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of:group,matching:find.text(choice)));
+      await t.pumpAndSettle();
+      expect(prefs['quality'],value);
+      track ??= t.getRect(group);
+      expect(t.getRect(group),track);
+      expect(t.widget<prism.SegmentedControl<String>>(group).value,value);
+    }
+  });
   for (final dark in [true, false]) {
     testWidgets('accent invalid/cancel/extreme/reload/remove $dark', (t) async {
       t.platformDispatcher.platformBrightnessTestValue = dark

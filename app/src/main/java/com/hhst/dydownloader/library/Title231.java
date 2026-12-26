@@ -14,8 +14,9 @@ final class Title231 {
   private final Pattern word;
   private static final Pattern TOPIC=Pattern.compile("#([\\p{L}\\p{N}_-]{2,32})(?![\\p{L}\\p{N}_-])");
   private static final Pattern DOUBT=Pattern.compile("没|不(是|穿|戴|要|用|喜欢|选|带|想|搭|跳|会|玩)|无(?!框眼镜)|未|别穿|拒绝|告别|去掉|脱掉|脱下|想买|求推荐|还是|缺少|假装|非|吗|[?？]");
+  private static final Pattern DOUBT_TOPIC=Pattern.compile("("+DOUBT.pattern()+")(?:有|穿|戴|跳)?\\s*#");
   private static final Pattern SEPARATOR=Pattern.compile("[#,。!;，；\\n]");
-  private static final Pattern OTHER=Pattern.compile("黑丝绒|白丝绒|黑丝带|白丝带|肉丝(面|饭|炒|汤)|运动会|运动场|运动员");
+  private static final Pattern OTHER=Pattern.compile("[黑白灰]丝[绒带]|青椒肉丝|鱼香肉丝|肉丝(面|饭|炒|汤)|运动会|运动场|运动员");
   private static String norm(String text){return Normalizer.normalize(text,Normalizer.Form.NFKC).strip().toLowerCase(Locale.ROOT);}
   private void add(String name,String id,boolean allowed){
     var key=norm(name);
@@ -51,7 +52,9 @@ final class Title231 {
   }
   Set<String> match(String title){
     var tags=new LinkedHashSet<String>();
-    for(String clause:SEPARATOR.split(norm(title))){
+    // Preserve the scope of “不穿 #某物” up to the next independent topic.
+    String text=DOUBT_TOPIC.matcher(norm(title)).replaceAll("$1");
+    for(String clause:SEPARATOR.split(text)){
       if(DOUBT.matcher(clause).find())continue;
       var m=word.matcher(OTHER.matcher(clause).replaceAll(" "));
       while(m.find()){

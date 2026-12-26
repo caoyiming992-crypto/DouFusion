@@ -37,7 +37,7 @@ final class SmartGroups {
         var info=assignments.get(r.get("accountKey"));
         if(info==null)continue;
         var set=creatorTags(info);
-        set.add(info.get("main").toString());
+        if(info.get("main") instanceof String main&&!main.isBlank())set.add(main);
         for(var k:set)counts.merge(k,1,Integer::sum);
       }
     }
@@ -47,7 +47,7 @@ final class SmartGroups {
   private Set<String> creatorTags(Map<String,Object> info){
     var set=new HashSet<String>();
     if(info.get("tags") instanceof List<?> tags)
-      for(Object tag:tags)set.add(aliases.path(tag.toString()).asText(tag.toString()));
+      for(Object tag:tags)if(tag instanceof String label&&!label.isBlank())set.add(aliases.path(label).asText(label));
     return set;
   }
   String members(String group)throws IOException{
@@ -96,6 +96,14 @@ final class SmartGroups {
   }
   MethodCall prepare(Object raw){
     var m=map(raw);
+    String query=Objects.toString(m.get("q"),"").strip().toLowerCase(Locale.ROOT);
+    if(!query.isEmpty()){
+      var display=new ArrayList<String>();
+      ai.shared.getAll().forEach((k,v)->{
+        if(k.startsWith("show.")&&v instanceof String label&&label.toLowerCase(Locale.ROOT).contains(query))display.add(k.substring(5));
+      });
+      m.put("_display",display);
+    }
     if(m.get("available") instanceof Boolean)m.put("_missing",missing());
     if(m.get("rule")!=null)m.put("rule",prepare(m.get("rule")).arguments);
     return new MethodCall("works",m);
@@ -105,15 +113,51 @@ final class SmartGroups {
   static String scoped(MethodCall call,JsonNode aliases,List<Object> args){
     return SOURCE+", scope AS (SELECT w.* FROM resolved w WHERE "+AiIndex.where(call,aliases,args)+") ";
   }
+  private static final String PARENTS=AiRules.PARENT.entrySet().stream()
+      .map(e->"('"+e.getKey()+"','"+e.getValue()+"')").collect(java.util.stream.Collectors.joining(","));
   static final String TAGS="""
-      , grouped AS (
-        SELECT h.tag,h.work,row_number() OVER (PARTITION BY h.tag ORDER BY coalesce((SELECT c.work=h.work FROM df_cover c WHERE c.tag=h.tag),0) DESC,w.savedAt DESC,w.id DESC) n
-        FROM ai_hit h JOIN scope w ON w.id=h.work WHERE
-      """+AiIndex.ACTIVE+"""
-         GROUP BY h.tag,h.work)
-      SELECT tag,count(*) AS count,max(CASE WHEN n=1 THEN work END) AS cover
-      FROM grouped GROUP BY tag ORDER BY count DESC,tag
+      , parents(child,parent) AS (VALUES """+PARENTS+"""
+      ), labels AS (
+        SELECT tag,work FROM eligible
+        UNION ALL
+        SELECT parent,work FROM eligible JOIN parents ON tag=child
+        WHERE NOT EXISTS(SELECT 1 FROM ai_hit b WHERE b.work=eligible.work AND b.tag=parent AND b.manual=-1)
+      ), grouped AS (
+        SELECT h.tag,h.work,w.savedAt,
+          row_number() OVER (PARTITION BY h.tag ORDER BY coalesce(c.work=h.work,0) DESC,w.savedAt DESC,w.id DESC) n
+        FROM labels h JOIN scope w ON w.id=h.work LEFT JOIN df_cover c ON h.tag=c.tag
+        GROUP BY h.tag,h.work)
+      SELECT tag,count(*) AS count,max(CASE WHEN n=1 THEN work END) AS cover,
+        max(CASE WHEN n=2 THEN work END) AS alternate,max(CASE WHEN n=3 THEN work END) AS nextCover,
+        max(savedAt) AS latest
+      FROM grouped GROUP BY tag ORDER BY count DESC, latest DESC,tag
       """;
+  List<Map<String,Object>> available(String sql,List<Object> params,Map<String,Object> rule){
+    boolean same=Boolean.TRUE.equals(rule.get("same"));
+    var args=new ArrayList<>(params);
+    var filter=new StringBuilder(", eligible AS (SELECT h.work,h.tag FROM ai_hit h WHERE ").append(AiIndex.ACTIVE);
+    if(same){
+      filter.append(" AND h.manual=0 AND ").append(AiIndex.ANCHORED);
+      for(var k:AiIndex.terms(rule.get("all"),aliases)){
+        String condition=AiIndex.condition(List.of(k),args);
+        String check=AiIndex.ACTIVE+" AND h.manual=0 AND "+AiIndex.ANCHORED+" AND ("+condition+")";
+        filter.append(" AND EXISTS(SELECT 1 FROM ai_hit a WHERE a.work=h.work AND a.item=h.item AND a.atMs=h.atMs AND (")
+            .append(AiIndex.POINT.replace("h.","a.")).append(")=(").append(AiIndex.POINT).append(") AND ")
+            .append(check.replace("h.","a.")).append(")");
+      }
+    }
+    return index.rows(sql+filter+")"+TAGS,args.toArray());
+  }
+  Map<String,Object> shelf() {
+    var rows=available("WITH scope AS (SELECT id,savedAt FROM library_works)",List.of(),Map.of());
+    for(var row:rows){
+      var tag=(String)row.get("tag");
+      row.put("name",ai.shared.getString("show."+tag,tag));
+      row.put("last",ai.shared.getLong("used."+tag,0));
+    }
+    return Map.of("tags",rows,"display",rows.stream().collect(java.util.stream.Collectors.toMap(r->r.get("tag"),r->r.get("name"))),
+        "aliases",ReviewScope.present(aliases,ReviewScope.hidden(ai)));
+  }
 
   // Leave room for the current filter and up to three 48-tag clauses per rule.
   static final int BATCH=4;
@@ -165,13 +209,47 @@ final class SmartGroups {
     }
     return shown;
   }
+  private Set<String> protectedRefs(Set<String> hidden){
+    var refs=new HashSet<String>();
+    if(!hidden.isEmpty()){
+      for(var key:hidden)refs.add("t:"+key);
+      for(var rule:rules){
+        if(SETS.stream().anyMatch(k->rule.get(k) instanceof List<?> words&&!Collections.disjoint(words,hidden)))
+          refs.add("g:"+rule.get("id"));
+      }
+    }
+    return refs;
+  }
+  @SuppressWarnings("unchecked")
+  boolean saveShortcuts(Object raw)throws IOException{
+    var config=map(raw);
+    var hidden=protectedRefs(ReviewScope.hidden(ai));
+    if(!hidden.isEmpty()&&!config.isEmpty()){
+      // Preserve invisible shortcuts in their original positions on a regular edit.
+      var tiles=new ArrayList<>((List<Map<String,Object>>)config.getOrDefault("tiles",List.of()));
+      var prior=(List<Map<String,Object>>)shortcuts().getOrDefault("tiles",List.of());
+      for(int i=0;i<prior.size();i++){
+        var tile=prior.get(i);
+        if(hidden.contains(tile.get("ref")))tiles.add(Math.min(i,tiles.size()),tile);
+      }
+      config.put("tiles",tiles);
+    }
+    return ai.shared.edit().putString("shortcuts",json.writeValueAsString(config)).commit();
+  }
   Map<String,Object> center(MethodCall call)throws IOException{
     var args=new ArrayList<Object>();
     var prefix=scoped(prepare(call.argument("scope")),aliases,args);
     boolean home=Boolean.TRUE.equals(call.argument("home"));
-    var tags=home?index.rows("SELECT tag,count(DISTINCT work) AS count FROM ai_hit h WHERE "+AiIndex.ACTIVE+" GROUP BY tag ORDER BY count DESC,tag LIMIT 8"):index.rows(prefix+TAGS,args.toArray());
+    var hidden=ReviewScope.hidden(ai);
+    var protectedRefs=protectedRefs(hidden);
+    var config=shortcuts();
+    if(config.get("tiles") instanceof List<?> tiles)
+      tiles.removeIf(e->protectedRefs.contains(((Map<?,?>)e).get("ref")));
+    boolean pinnedOnly=home&&Boolean.TRUE.equals(config.get("manual"));
+    var tags=pinnedOnly?List.of():available(prefix,args,Map.of());
     var items=new ArrayList<Map<String,Object>>();
-    for(var rule:rules)items.add(new HashMap<>(rule));
+    for(var rule:rules)if(!protectedRefs.contains("g:"+rule.get("id")))items.add(new HashMap<>(rule));
+    int saved=items.size();
     if(!home){
       for(var state:List.of("pending","failed","empty","done","partial","ideas"))items.add(new HashMap<>(Map.of("state",state)));
     }
@@ -182,20 +260,33 @@ final class SmartGroups {
       var rows=index.rows(sql,params.toArray());
       for(int i=0;i<part.size();i++)part.get(i).putAll(rows.get(i));
     }
-    var config=shortcuts();
-    return Map.of("shortcuts",config,"tiles",home?tiles(config,prefix,args):List.of(),"tags",tags,"rules",items.subList(0,rules.size()),"states",items.subList(rules.size(),items.size()),
-        "display",ai.shared.getAll().entrySet().stream().filter(e->e.getKey().startsWith("show.")).collect(java.util.stream.Collectors.toMap(e->e.getKey().substring(5),e->e.getValue())),
-        "outfits",home?Map.of():json.convertValue(ai.delta.path("categories"),Map.class),
-        "aliases",json.convertValue(aliases,Map.class),
-        "words",home?Map.of():json.convertValue(ai.vocab,Map.class),
-        "raw",home?List.of():ai.book().rules.findValuesAsText("tag").stream().filter(t->!Vision.ACCOUNT.contains(t)).toList());
+    return Map.of("shortcuts",config,"tiles",home?tiles(config,prefix,args):List.of(),"tags",tags,"rules",items.subList(0,saved),"states",items.subList(saved,items.size()),
+        "display",ai.shared.getAll().entrySet().stream().filter(e->e.getKey().startsWith("show.")&&!hidden.contains(e.getKey().substring(5))).collect(java.util.stream.Collectors.toMap(e->e.getKey().substring(5),e->e.getValue())),
+        "outfits",home?Map.of():ReviewScope.present(ai.delta.path("categories"),hidden),
+        "aliases",ReviewScope.present(aliases,hidden),
+        "words",home?Map.of():ReviewScope.present(ai.vocab,hidden),
+        "raw",home?List.of():ai.book().rules.findValuesAsText("tag").stream().filter(t->!Vision.ACCOUNT.contains(t)&&!hidden.contains(t)).toList());
   }
 
   Map<String,Object> preview(MethodCall call){
     var args=new ArrayList<Object>();
     var sql=scoped(prepare(call.arguments),aliases,args);
     var samples=index.rows(sql+"SELECT id,count(*) OVER() AS total FROM scope ORDER BY savedAt DESC,id DESC LIMIT 3",args.toArray());
-    return Map.of("count",samples.isEmpty()?0:samples.get(0).get("total"),"samples",samples);
+    var result=new HashMap<String,Object>();
+    result.put("count",samples.isEmpty()?0:samples.get(0).get("total"));
+    result.put("samples",samples);
+    if(Boolean.TRUE.equals(call.argument("facets"))){
+      var base=map(call.arguments);
+      var rule=map(call.argument("rule"));
+      if(!AiIndex.terms(rule.get("any"),aliases).isEmpty()){
+        rule.remove("any");
+        base.put("rule",rule);
+        args.clear();
+        sql=scoped(prepare(base),aliases,args);
+      }
+      result.put("tags",available(sql,args,rule));
+    }
+    return result;
   }
 
   static final List<String> SETS=List.of("all","any","no");
@@ -249,16 +340,30 @@ final class SmartGroups {
       catch(IllegalArgumentException e){return "合并将造成条件冲突，请先修改相关分组";}
       editor.putString(KEY,json.writeValueAsString(rules));
     }
-    index.db.runInTransaction(()->{
-      // An explicit exclusion takes precedence over an older manual inclusion.
-      index.write("DELETE FROM ai_hit WHERE manual=1 AND tag IN (?,?) AND work IN (SELECT work FROM ai_hit WHERE manual=-1 AND tag IN (?,?))",from,into,from,into);
-      index.write("UPDATE ai_feedback SET tag=? WHERE tag=?",into,from);
+    return index.db.runInTransaction(()->{
+      if(index.value("""
+          SELECT 1 FROM ai_hit a JOIN ai_hit b ON b.work=a.work
+          WHERE a.tag=? AND b.tag=? AND a.manual*b.manual=-1 LIMIT 1""",from,into)!=0)
+        return "两个词有相反的人工决定，请先解决冲突";
+      if(index.value("SELECT 1 FROM df_box WHERE tag=? LIMIT 1",from)!=0)return "该词仍有框选教学，请先处理教学记录";
+      if(index.value("""
+          SELECT 1 FROM df_formula f JOIN df_rule r USING(id),json_tree(f.spec) j
+          WHERE (r.rev=f.rev OR r.live=f.rev OR EXISTS(SELECT 1 FROM df_link l WHERE l.id=f.id AND l.rev=f.rev))
+            AND ((j.fullkey LIKE '$.tree%' AND substr(j.atom,3)=?) OR (j.fullkey LIKE '$.tags%' AND j.atom=?)) LIMIT 1""",from,from)!=0)
+        return "该词仍被识别规则引用，请先修改规则";
+      if(index.value("SELECT 1 FROM df_limited WHERE tag=?",from)!=0)return "受限词不能用于普通别名";
+      if(index.value("SELECT 1 FROM ai_feedback a JOIN ai_feedback b USING(work) WHERE a.tag=? AND b.tag=? LIMIT 1",from,into)!=0)
+        return "同一作品有两份人工纠正记录，合并会造成撤销冲突";
       index.write("DELETE FROM df_answer WHERE tag=?",from);
-      index.write("DELETE FROM df_prediction WHERE tag=?",from);
-      index.write("DELETE FROM ai_hit WHERE frame='work:personal' AND tag=?",from);
+      index.write("UPDATE ai_feedback SET tag=? WHERE tag=?",into,from);
+      index.write("DELETE FROM df_private WHERE tag=?",from);
+      index.write("DELETE FROM df_suspect WHERE tag=?",from);
+      index.write("DELETE FROM df_scale WHERE tag=?",from);
+      new Local23(ai).revoke(from);
       index.write("UPDATE OR IGNORE ai_hit SET tag=? WHERE tag=?",into,from);
+      index.write("DELETE FROM df_audit WHERE tag IN (?,?)",from,into);
       index.write("DELETE FROM ai_hit WHERE tag=?",from);
+      return "";
     });
-    return "";
   }
 }

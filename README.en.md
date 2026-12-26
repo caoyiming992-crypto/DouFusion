@@ -1,12 +1,14 @@
-# DouFusion Personal Edition 2.3.1
+# DouFusion Personal Edition 2.4.3
 
 [Chinese documentation](README.md) · [Previous releases](https://github.com/caoyiming992-crypto/DouFusion/releases/latest) · [Build workflow](.github/workflows/android.yml)
 
 A local Android media library with a Flutter/Prism UI, Room storage, native downloads, collections and Motion Photo support. Android 14+ on ARM64. The optional LSPosed integration targets Douyin 40.6.0 (400601) and experimentally 41.6.0 (410601, unverified on device). Save only content you own or have permission to save. Gallery privacy changes do not protect independent in-app copies. Back up retained originals before uninstalling.
 
-### 2.3.1
+### 2.4.3
 
-Search by multiple tags, jump to matching frames and revisit saved works locally. Cloud analysis is off by default. When enabled, authorized frames go to the selected provider and charges may apply. Back up before upgrading to Room 17 with an identically signed APK.
+Builds require CMake 3.22.1. Run `python tools/model231.py` followed by `python tools/models240.py --fetch` to prepare the pinned offline assets. See the [build instructions](BUILD-媒体库.md).
+
+Build missing previews, learn from manual corrections and organize new media on device. Search by multiple tags, jump to matching frames and revisit saved works locally. Cloud analysis is off by default. When enabled, authorized frames go to the selected provider and charges may apply. Back up before upgrading to Room 19 with an identically signed APK.
 
 ### Previous release 2.0.1
 

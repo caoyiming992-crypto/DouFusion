@@ -18,31 +18,53 @@ final class Queue23 {
     var set=ai.shared.getStringSet("focus",Set.of("私人审美","穿搭","表演风格","造型反差"));
     return FOCUS.stream().filter(set::contains).toList();
   }
-  String condition(){
+  String condition(){return condition(true);}
+  String condition(boolean batch){
     var p=ai.prefs;
     if(!ai.enabled())return "先配置当前服务并开启 AI";
     if(p.getBoolean("paused",false))return "用户暂停 · 关闭暂停开关可继续";
-    if(LibraryLock.blocked(ai.context))return "等待媒体库解锁";
-    if(db.busy())return "下载优先";
-    var c=ai.context;
-    if(c.getSystemService(PowerManager.class).getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE)return "等待降温";
-    var bat=c.getSystemService(BatteryManager.class);
-    if(!bat.isCharging()&&p.getBoolean("charging",true))return "等待充电";
-    if(!bat.isCharging()&&bat.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)<=15)return "等待电量恢复";
-    var net=c.getSystemService(ConnectivityManager.class);
-    var caps=net.getNetworkCapabilities(net.getActiveNetwork());
-    if(caps==null||!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))return "等待联网";
-    if(p.getBoolean("wifi",false)&&!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))return "等待 Wi-Fi";
-    if((!p.getBoolean("mobile",false)||p.getBoolean("unmetered",true))&&net.isActiveNetworkMetered())return "等待非计费网络";
-    if(ai.deep&&p.getBoolean("idle",false)&&peak(Instant.now()))return "等待优惠时段";
+    String reason=hold(batch,conditions());
+    if(!reason.isEmpty())return reason;
     if(db.value("SELECT count(*) FROM ai_state WHERE provider=? AND status=?",ai.provider,AiLibrary.LIMIT)>0)return "已达预算 · 调整后重新报价";
     return "等待系统调度";
+  }
+  record Conditions(boolean foreground,boolean locked,boolean busy,boolean deviceLock,
+                    int heat,boolean charging,int level,boolean connected,boolean wifi,boolean metered,Instant now){}
+  Conditions conditions(){
+    var c=ai.context;
+    var bat=c.getSystemService(BatteryManager.class);
+    var network=c.getSystemService(ConnectivityManager.class);
+    var caps=network.getNetworkCapabilities(network.getActiveNetwork());
+    boolean charging=bat.isCharging();
+    return new Conditions(AnalysisJob.foreground(),LibraryLock.blocked(c),db.busy(),
+        c.getSystemService(android.app.KeyguardManager.class).isDeviceLocked(),
+        c.getSystemService(PowerManager.class).getCurrentThermalStatus(),charging,
+        charging?-1:bat.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+        caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+        caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+        caps==null||!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),Instant.now());
+  }
+  // Progress and the actual send guard must agree even if the network changes after dispatch.
+  String hold(boolean batch,Conditions now){
+    var p=ai.prefs;
+    if(!now.foreground&&!p.getBoolean("background",true))return "等待回到应用";
+    if(now.locked)return "等待媒体库解锁";
+    if(now.busy)return "下载优先";
+    if(now.deviceLock)return "等待设备解锁";
+    if(now.heat>=PowerManager.THERMAL_STATUS_MODERATE)return "等待降温";
+    if(!now.charging&&now.level>=0&&now.level<=15)return "等待电量恢复";
+    if(batch&&!now.charging&&p.getBoolean("charging",true))return "等待充电";
+    if(!now.connected)return "等待联网";
+    if(batch&&p.getBoolean("wifi",false)&&!now.wifi)return "等待 Wi-Fi";
+    if(now.metered&&(!p.getBoolean("mobile",false)||batch&&p.getBoolean("unmetered",true)))return "等待非计费网络";
+    if(batch&&ai.deep&&p.getBoolean("idle",false)&&peak(now.now))return "等待优惠时段";
+    return "";
   }
   void describe(Map<String,Object> settings){
     settings.put("focus",focus());
     long total=db.value("SELECT count(*) FROM library_works w WHERE "+AiIndex.QUOTABLE);
     long held=db.value("SELECT count(*) FROM ai_state WHERE status=?",HELD);
-    var queue=db.rows("SELECT work,status,provider,target FROM ai_state WHERE status IN ('分析中','提取中','限流','待分析') ORDER BY status IN ('分析中','提取中') DESC,history,work DESC");
+    var queue=db.rows("SELECT work,status,provider,target,history FROM ai_state WHERE provider<>'本机' AND status IN ('分析中','提取中','限流','待分析') ORDER BY status IN ('分析中','提取中') DESC,history,work DESC");
     long waiting=queue.stream().filter(q->ai.provider.equals(q.get("provider"))&&ai.model().equals(q.get("target"))).count();
     String progress=held>0?"旧队列 "+held+" 件待重新授权。":"";
     long mismatch=queue.size()-waiting;
@@ -50,7 +72,7 @@ final class Queue23 {
     if(waiting>0){
       var w=queue.stream().filter(q->ai.provider.equals(q.get("provider"))&&ai.model().equals(q.get("target"))).findFirst().get();
       progress+=waiting+" 件在队 · #"+w.get("work")+" "+w.get("status")+" · "+
-        (Set.of("分析中","提取中").contains(w.get("status"))?"处理中":condition());
+        (Set.of("分析中","提取中").contains(w.get("status"))?"处理中":condition((long)w.get("history")==1));
     }
     settings.put("remaining",total);settings.put("held",held);settings.put("waiting",waiting);
     settings.put("progress",progress);
@@ -99,7 +121,7 @@ final class Queue23 {
   }
   void failure(long work,long gen,String reason,String code,int finished,String range){
     String stage=code.equals("TIMEOUT")?"超时":code.equals("NETWORK")?"网络":stage(reason);
-    boolean pending=db.value("SELECT count(*) FROM ai_usage WHERE work=? AND pending=1",work)>0;
+    boolean pending=db.value("SELECT 1 FROM ai_usage WHERE work=? AND provider=? AND pending=1",work,ai.provider)>0;
     String hint=pending?"先核对服务商账单，避免重复扣费":switch(stage){
       case "额度","预算限制","密钥","限流"->"检查余额、预算、密钥或等待限流解除";
       case "读取","权限","图片编码","解码","抽帧与校验"->"检查本地原件和授权，必要时重新关联";
@@ -110,28 +132,61 @@ final class Queue23 {
     if(Set.of("输出截断","响应格式不符","信息不足","模型拒绝").contains(reason)||code.startsWith("BILLED_")){
       range="不自动重发";
       hint=switch(code){
+        case "BILLED_CHANGED"->"已结算后授权或配置发生变化，未采用迟到结果，不会自动重发";
         case "JSON_INVALID"->"服务返回的 JSON 不完整，已停止重发。可在本机免费整理";
         case "CONTENT_STRUCTURE"->"回包未包含可用的描述或标签字段，已停止重发";
         case "EMPTY_RESULT"->"服务未给出可保存的内容，可查看原画面或改用本机整理";
         default->"已保留已有结果，请先核对用量。不会自动重复提交";
       };
     }
-    db.write("INSERT OR REPLACE INTO df_issue VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",work,gen,ai.provider,ai.model(),stage,code,reason,System.currentTimeMillis(),finished,pending?"禁止自动重发":range,pending?"待核账":db.value("SELECT count(*) FROM ai_usage WHERE work=? AND pending=0",work)>0?"有已结算调用，详见用量":"未记录用量",hint);
+    db.write("INSERT OR REPLACE INTO df_issue VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",work,gen,ai.provider,ai.model(),stage,code,reason,System.currentTimeMillis(),finished,pending?"禁止自动重发":range,pending?"待核账":db.value("SELECT 1 FROM ai_usage WHERE work=? AND provider=? AND pending=0",work,ai.provider)>0?"有已结算调用，详见用量":"未记录用量",hint);
   }
+  static final String CLOUD_FRAME = "frame NOT GLOB 'rule:*' AND frame NOT IN ('work:personal','work:title') AND frame NOT GLOB 'local:*' AND frame NOT GLOB 'seq:local:*'";
   int audit(){
-    int[] count={0};
-    db.db.runInTransaction(()->{
-      for(var row:db.rows("SELECT work,tag,frame,basis FROM ai_hit WHERE manual=0 AND frame<>'work:personal' AND basis<>''")){
+    return db.db.runInTransaction(()->{
+      int removed=0;
+      for(var row:db.rows("SELECT work,tag,frame,basis FROM ai_hit WHERE manual=0 AND basis<>'' AND "+CLOUD_FRAME)){
         String tag=(String)row.get("tag"),why=(String)row.get("basis");
-        if(!AiRules.contradiction(why)&&!(tag.equals("反差")&&why.contains("摆姿")))continue;
-        db.write("DELETE FROM ai_hit WHERE work=? AND tag=? AND frame=? AND manual=0",row.get("work"),tag,row.get("frame"));
-        count[0]+=(int)db.value("SELECT changes()");
-        // Keep the provider report for review but remove rejected material from the local descriptor.
-        db.write("UPDATE df_profile SET features=json_remove(features,?),stamp=? WHERE work=? AND NOT EXISTS(SELECT 1 FROM ai_hit WHERE work=? AND tag=? AND manual=0 AND frame<>'work:personal')",
-          "$.terms.\""+tag+"\"",System.currentTimeMillis(),row.get("work"),row.get("work"),tag);
+        if(!AiRules.contradiction(tag,why)&&!(tag.equals("反差")&&why.contains("摆姿")))continue;
+        if(removed==0)db.write("DELETE FROM df_audit");
+        var work=row.get("work");
+        // Make even a legacy cloud-only work participate in media invalidation.
+        db.write("INSERT OR IGNORE INTO df_media VALUES(?,0)",work);
+        String path=termPath(tag);
+        db.write("""
+            INSERT INTO df_audit
+            SELECT h.work,item,slot,atMs,tag,frame,basis,json_extract(p.features,?),p.stamp FROM ai_hit h
+            LEFT JOIN df_profile p ON p.work=h.work AND json_extract(p.features,'$.pipeline') IS NULL
+            WHERE h.work=? AND tag=? AND frame=? AND manual=0
+            """,path,work,tag,row.get("frame"));
+        db.write("DELETE FROM ai_hit WHERE work=? AND tag=? AND frame=? AND manual=0",work,tag,row.get("frame"));
+        removed++;
+        // A good second source, including an on-device match, takes precedence.
+        db.write("""
+            UPDATE df_profile SET features=json_remove(features,?) WHERE work=? AND json_extract(features,'$.pipeline') IS NULL
+              AND json_extract(features,?) IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM ai_hit WHERE work=? AND tag=? AND manual=0 AND frame<>'work:personal')
+            """,path,work,path,work,tag);
       }
-      if(count[0]>0)db.write("UPDATE df_revision SET n=n+1");
+      if(removed>0)db.write("UPDATE df_revision SET n=n+1");
+      return removed;
     });
-    return count[0];
+  }
+  private static String termPath(String tag){return "$.terms.\""+tag+"\"";}
+  int undoAudit(){
+    return db.db.runInTransaction(()->{
+      db.write("""
+          INSERT OR IGNORE INTO ai_hit SELECT work,item,slot,atMs,0,tag,frame,basis FROM df_audit
+          """);
+      int restored=(int)db.value("SELECT changes()");
+      for(var row:db.rows("SELECT DISTINCT work,tag,stamp,term FROM df_audit WHERE term IS NOT NULL")){
+        String path=termPath((String)row.get("tag"));
+        db.write("UPDATE df_profile SET features=json_set(features,?,?) WHERE work=? AND stamp=? AND json_extract(features,?) IS NULL",
+            path,row.get("term"),row.get("work"),row.get("stamp"),path);
+      }
+      db.write("DELETE FROM df_audit");
+      if(restored>0)db.write("UPDATE df_revision SET n=n+1");
+      return restored;
+    });
   }
 }

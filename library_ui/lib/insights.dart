@@ -19,9 +19,12 @@ String _sum23(RowData q) {
           .map((e) => '${mediaTypes[e.key] ?? '其他'} ${e.value}')
           .join(' · '),
     '${q["frames"]} 帧 · ${q["calls"]} 次 · 跳过 ${q["skipped"]} 件',
-    '预计 $unit${_money23(q["cost"])} · 预留上界 $unit${_money23(q["upper"])}',
-    if (rate > 0 && unit != '¥') '按手设汇率 $rate 约 ¥${_money23(avg * n * rate)}',
-    '每件 $unit${_money23(avg)} · 百件 $unit${_money23(avg * 100)}',
+    if(q['valid']==true)...[
+      '预计 $unit${_money23(q["cost"])} · 预留上界 $unit${_money23(q["upper"])}',
+      if(q['window']!=null)'${q["window"]} · 按当前时段估算，按较高时段预留',
+      if (rate > 0 && unit != '¥') '按手设汇率 $rate（${q["fxDate"] ?? ""}）约 ¥${_money23(avg * n * rate)}',
+      '每件 $unit${_money23(avg)} · 百件 $unit${_money23(avg * 100)}',
+    ],
     '剩余 $unit${_money23(q["available"])} · 按下载时间由新到旧约可分析 ${q["can"]} 件',
     '用量样本 ${q["samples"]} · 同档不足 3 次用初步估算，否则取中位数。以服务商账单为准。',
   ].join('\n');
@@ -126,7 +129,11 @@ class _QuoteState extends State<_QuotePage> {
               'ids': [id],
               ...enabled,
               'trial': trial,
-              for (final q in quotes) '${q["provider"]}Params': q['params'],
+              for (final q in quotes) ...{
+                '${q["provider"]}Params': q['params'],
+                '${q["provider"]}Approval': q['approval'],
+                '${q["provider"]}Upper': q['upper'],
+              },
             }),
           );
           if (!mounted) break;
@@ -321,6 +328,7 @@ class _LearningState extends State<_Learning> {
   List<Widget> history(BuildContext c, RowData h) {
     final state = label(h, 'state', '未启动'), auto = h['automatic'] == true;
     return [
+      studyLink(c,store),
       _strip231([_jump('学习记录',()=>pushLibraryPage<void>(c,_Tasks231(store,tab:'学习记录'))),
         if(number(h,'held')>0)_jump('转为学习 · ${number(h,"held")} 件',()async{
           if(await _confirmCopy(c,store,'转为学习示例？','保留标注，作废这些作品的独立验证成绩。请先开启从标注学习。','转换')&&mounted)await change('convert231',true);
@@ -429,7 +437,7 @@ class _LearningState extends State<_Learning> {
       ),
     _jump('撤销最近一批重算', () => change('undoBatch', true)),
     _jump('清空学习', () async {
-      if (await _confirmCopy(c, store, '清空本机示例和预测？', '手动标签、收藏和原件保持不变。', '清空') &&
+      if (await _confirmCopy(c, store, '清空本机示例和预测？', '将清空训练、留验样本、成绩和个人预测。手动标签、收藏和原件保持不变。', '清空') &&
           mounted)
         await change('forget', true);
     }),

@@ -11,8 +11,10 @@ class _TrainState extends State<_Training23> {
   Store get store => widget.store;
   RowData data = {};
   List<RowData> queue = [], frames = [];
-  int id = 0, pos = 0, frame = 0;
+  int id = 0, pos = 0, frame = 0, revision = 0;
   bool busy = false;
+  (int,int)? visible;
+  int get previous => number(data,'previous');
   String error = '';
   Timer? slide;
   late final AppLifecycleListener life;
@@ -48,6 +50,8 @@ class _TrainState extends State<_Training23> {
       if (!mounted) return;
       setState(() {
         data = row;
+        revision++;
+        if(id!=number(row,'work'))visible=null;
         id = number(data, 'work');
         queue = Store.rowList(data['queue']);
         pos = queue.indexWhere((e) => e['work'] == id);
@@ -63,6 +67,10 @@ class _TrainState extends State<_Training23> {
   }
 
   Future<void> move(int n, {bool play = false}) async {
+    if(!busy&&n<0&&previous>0){
+      await load(previous);
+      return;
+    }
     if (busy || pos + n < 0 || pos + n >= queue.length) {
       stop();
       return;
@@ -128,6 +136,12 @@ class _TrainState extends State<_Training23> {
           _jump('估算未标注作品', () => pushLibraryPage<void>(c, _Plan231(store))),
       ]);
     final verify = queue[pos]['verify'] == 1;
+    final current = (id,frame);
+    void revealed() {
+      if(mounted && (id,frame)==current && visible!=current) {
+        setState(()=>visible=current);
+      }
+    }
     final hit = frames.isEmpty
         ? null
         : {'item': frames[frame]['item'], 'atMs': frames[frame]['ms']};
@@ -143,8 +157,10 @@ class _TrainState extends State<_Training23> {
             child: _Labels231(
               store,
               [id],
-              key: ValueKey(id),
+              key: ValueKey((id,revision)),
               verify: verify,
+              frameReady: visible==current,
+              onEdit: stop,
               skip: () => save('advance'),
               next: () => load(),
               practice: Column(
@@ -162,8 +178,8 @@ class _TrainState extends State<_Training23> {
                       height: MediaQuery.sizeOf(c).height * .43,
                       width: double.infinity,
                       child: hit == null
-                          ? Art(id, fit: BoxFit.contain)
-                          : _frame(hit),
+                          ? Art(id, fit: BoxFit.contain, onDisplayed: revealed)
+                          : _Frame(hit,key:ValueKey(current),onDisplayed:revealed),
                     ),
                   ),
                   if (busy)
@@ -171,7 +187,7 @@ class _TrainState extends State<_Training23> {
                   else if (label(data, 'source').isNotEmpty)
                     Text(label(data, 'source')),
                   _strip231([
-                    if (pos > 0) _jump('上一件', () => move(-1)),
+                    if (pos > 0 || previous>0) _jump('上一件', () => move(-1)),
                     if (frame > 0) _jump('上一帧', () => setState(() => frame--)),
                     Text('画面 ${frame + 1}/${max(1, frames.length)}'),
                     if (frame + 1 < frames.length)

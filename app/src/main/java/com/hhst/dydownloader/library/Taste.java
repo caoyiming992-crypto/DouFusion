@@ -98,8 +98,11 @@ final class Taste {
     }
   }
   static boolean nested(List<String> tags){
-    return tags.contains("穿丝袜")&&!Collections.disjoint(tags,List.of("黑丝","白丝","肤色丝袜","灰丝","网袜","渐变丝袜","连裤袜","短丝袜"))
-      ||tags.contains("眼镜")&&!Collections.disjoint(tags,List.of("黑框眼镜","无框眼镜"))
+    for(var term:tags){
+      String parent=AiRules.PARENT.get(term);
+      if(parent!=null&&tags.contains(parent))return true;
+    }
+    return (tags.contains("丝袜")||tags.contains("穿丝袜"))&&!Collections.disjoint(tags,List.of("网袜","连裤袜","短丝袜"))
       ||tags.contains("短裙")&&tags.contains("超短裙");
   }
   record Combo(List<String> tags,Set<String> authors,Set<Long> works){}

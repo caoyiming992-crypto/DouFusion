@@ -77,21 +77,24 @@ public final class TasteStore {
         index.db.runInTransaction(()->index.write("DELETE FROM ai_watch"));
         loaded=false;records.clear();playable.clear();
       }else if("enable".equals(op)||"import".equals(op)){
-        if("import".equals(op)){
-          if(p.contains("previousWindows"))return;
-          edit.putString("previousWindows",p.getString("windows","")).putLong("previousFloor",p.getLong("floor",0))
-            .putString("windows","0-"+now+",").putLong("floor",0);
-          if(start>0)edit.putString("previousWindows",p.getString("windows","")+start+"-"+now+",");
-        }
         if(start>0&&op.equals("enable"))return;
-        edit.putBoolean("enabled",true).putLong("start",now);loaded=false;playable.clear();
+        if(start==0)start=now;
+        if("import".equals(op)){
+          // Keep the current session separate. Undo removes only the imported gap.
+          if(!p.contains("previousWindows"))
+            edit.putString("previousWindows",p.getString("windows","")).putLong("previousFloor",p.getLong("floor",0));
+          edit.putString("windows","0-"+start+",").putLong("floor",0);
+        }
+        edit.putBoolean("enabled",true).putLong("start",start);loaded=false;playable.clear();
       }else if("undoImport".equals(op)&&p.contains("previousWindows")){
         edit.putString("windows",p.getString("previousWindows","")).putLong("floor",p.getLong("previousFloor",0)).remove("previousWindows").remove("previousFloor");
         records.clear();loaded=false;playable.clear();
       }else if("suggested".equals(op)){
         for(int k=0;k<SUGGESTED.length;k++)edit.putInt("t"+k,SUGGESTED[k]);
       }else if("disable".equals(op)&&start>0){
-        edit.putBoolean("enabled",false).putString("windows",p.getString("windows","")+start+"-"+now+",");
+        String closed=start+"-"+now+",";
+        edit.putBoolean("enabled",false).putString("windows",p.getString("windows","")+closed);
+        if(p.contains("previousWindows"))edit.putString("previousWindows",p.getString("previousWindows","")+closed);
         records.clear();loaded=false;
       }else if(SETS.contains(op)){
         var set=new HashSet<>(set(op));if(!set.remove(key))set.add(key);edit.putStringSet(op,set);
@@ -133,10 +136,14 @@ public final class TasteStore {
         batch.put(id,w);
       }
       if(batch.isEmpty())continue;
-      String sql="SELECT h.work,h.tag,CASE WHEN h.manual=0 AND "+AiIndex.ANCHORED+
-          " THEN h.item||':'||h.frame||':'||h.atMs END anchor FROM ai_hit h WHERE h.work IN ("+AiIndex.marks(batch.size())+") AND "+AiIndex.ACTIVE;
+      // A revoked label still excludes the work from recommendations. Don't project the label.
+      String sql="SELECT h.work,CASE WHEN h.tag NOT IN (SELECT tag FROM df_limited) THEN h.tag END tag,"
+          +"CASE WHEN h.manual=0 AND "+AiIndex.ANCHORED+" THEN h.item||':'||"+AiIndex.POINT+"||':'||h.atMs END anchor"
+          +" FROM ai_hit h WHERE h.work IN ("+AiIndex.marks(batch.size())+") AND "+AiIndex.NOT_REJECTED;
       for(var r:index.rows(sql,batch.keySet().toArray())){
-        Work w=batch.get(r.get("work"));String tag=AiRules.canonical((String)r.get("tag"),aliases);
+        Work w=batch.get(r.get("work"));
+        if(r.get("tag")==null){w.privateItem=true;continue;}
+        String tag=AiRules.canonical((String)r.get("tag"),aliases);
         if(privateWords.contains(tag)){
           if(tag.equals("限制展示")||ai.book().rules.path(tag).path("mode").asText().equals("adult"))w.privateItem=true;
         }else if((ai.book().rules.has(tag)||localWords.contains(tag))&&!ai.book().disabled.contains(tag)){

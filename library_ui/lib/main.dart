@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert' show jsonDecode;
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart' show mapEquals, listEquals;
 import 'dart:math' show max;
 import 'package:flutter/widgets.dart';
+import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
 import 'package:prism_ui/icons/glyphs.dart';
 import 'package:prism_ui/prism_list.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +24,10 @@ part 'ai.dart';
 part 'insights.dart';
 part 'training.dart';
 part 'studio.dart';
+part 'lessons.dart';
+part 'regions.dart';
+part 'rules.dart';
+part 'shelf.dart';
 part 'shortcuts.dart';
 part 'previews.dart';
 part 'visual.dart';
@@ -30,14 +36,8 @@ part 'personal.dart';
 part 'review.dart';
 
 typedef RowData = Map<String, Object?>;
-const tabNames = ['首页', '资源', '博主', '收藏', '设置'];
-const tabIcons = [
-  AppGlyphs.dashboard,
-  AppGlyphs.resources,
-  AppGlyphs.account,
-  AppGlyphs.star,
-  AppGlyphs.settings,
-];
+const tabNames = ['作品', '标签', '任务', '我的审美'];
+const tabIcons = [AppGlyphs.photos,AppGlyphs.layers,AppGlyphs.profiles,AppGlyphs.star];
 const mediaTypes = <String, String>{
   '': '全部',
   'video': '视频',
@@ -91,11 +91,14 @@ class Store extends ChangeNotifier {
   };
   RowData appearance = Map.of(defaults);
   final changes = ValueNotifier<Set<String>>(const {});
+  final previews = ValueNotifier(0);
   final totals = ValueNotifier<RowData>({});
   final collections = ValueNotifier<List<RowData>>([]);
-  late final Future<List<RowData>> initialRecent;
+  late final Future<List<RowData>> initialRecent = loadHome();
+  String lastReceipt = '';
   bool closed = false;
   void Function(int)? inspect;
+  void Function(RowData)? teach;
   VoidCallback? trainingNext;
 
   late final AppLifecycleListener _lifecycle;
@@ -128,11 +131,15 @@ class Store extends ChangeNotifier {
     );
     channel.setMethodCallHandler((event) async {
       if(!closed&&event.method=='trainingNext'){trainingNext?.call();return null;}
+      if(!closed&&event.method=='teach241'){teach?.call(_map(event.arguments));return null;}
       if(!closed&&event.method=='inspect23'){inspect?.call(event.arguments as int);return null;}
       if (event.method != 'changed' || closed) return null;
       final tables = (event.arguments as List).cast<String>().toSet();
       final resourcesChanged = tables.contains('resources');
-      if (resourcesChanged) thumbCache.clear();
+      if (resourcesChanged || tables.contains('preview_ready')) thumbCache.clear();
+      if (tables.contains('preview_ready') || tables.contains('preview_frames')) {
+        previews.value++;
+      }
       changes.value = tables;
       if (resourcesChanged ||
           tables.contains('library_collections') ||
@@ -149,7 +156,7 @@ class Store extends ChangeNotifier {
       return null;
     });
     unawaited(restore());
-    initialRecent = loadHome();
+    unawaited(refreshTotals(tasksOnly:true));
   }
 
   Future<List<RowData>> loadHome() async {
@@ -288,6 +295,7 @@ class Store extends ChangeNotifier {
     _lifecycle.dispose();
     channel.setMethodCallHandler(null);
     changes.dispose();
+    previews.dispose();
     totals.dispose();
     collections.dispose();
     thumbCache.clear();
@@ -307,6 +315,12 @@ class _LibraryAppState extends State<LibraryApp> {
   final key = GlobalKey<_ShellState>();
   @override void initState(){
     super.initState();
+    store.teach=(details)async{
+      final c=nav.currentState?.overlay?.context;
+      if(c==null||!c.mounted)return;
+      await pushLibraryPage<void>(c,RegionPage241(store,number(details,'id'),player:details));
+      if(c.mounted)await Store.call('preview',{...details,'id':details['item']});
+    };
     store.inspect=(id){
       final c=nav.currentState?.overlay?.context;
       if(c!=null&&c.mounted)unawaited(_edit231(c,store,[id]));
@@ -349,16 +363,19 @@ class _LibraryAppState extends State<LibraryApp> {
       builder: (context, child) => prism.ViewScope(
         size: MediaQuery.sizeOf(context),
         isMobile: true,
-        child: _sized(context,store.appearance,PrismHaptics(
-          enabled: store.yes('haptic'),
-          child: store.motion == 'off'
-              ? MediaQuery(
-                  data: MediaQuery.of(context)
-                      .copyWith(disableAnimations: true),
-                  child: child!,
-                )
-              : child!,
-        )),
+        child: _PreviewScope(
+          notifier: store.previews,
+          child: _sized(context,store.appearance,PrismHaptics(
+            enabled: store.yes('haptic'),
+            child: store.motion == 'off'
+                ? MediaQuery(
+                    data: MediaQuery.of(context)
+                        .copyWith(disableAnimations: true),
+                    child: child!,
+                  )
+                : child!,
+          )),
+        ),
       ),
       home: Shell(key: key, store: store),
     ),
@@ -422,11 +439,10 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   }
 
   Widget page(int index) => switch (index) {
-    0 => Dashboard(store: store, show: select),
-    1 => WorkPage(store: store),
-    2 => CreatorPage(store: store),
-    3 => CollectionsPage(store: store),
-    _ => SettingsPage(store: store),
+    0 => _Shelf(store, select),
+    1 => _TagShelf(store, select),
+    2 => _Tasks231(store, docked:true),
+    _ => _TasteShelf(store),
   };
 
   @override
@@ -741,7 +757,8 @@ class Dashboard extends StatelessWidget {
   Widget build(BuildContext context) => LibraryPage(
     children: [
       _Top(
-        'DouFusion',
+        Navigator.canPop(context) ? '媒体库' : 'DouFusion',
+        back:Navigator.canPop(context),
         actions: [
           prism.TextButton(
             onPressed: () => submitLink(context),
@@ -1107,23 +1124,54 @@ void _creator(BuildContext c, Store store, RowData row) =>
       ),
     );
 
+ImageFrameBuilder? _onDisplay(VoidCallback? notify) {
+  if(notify==null)return null;
+  return (context,child,frame,sync) {
+    if(frame==0) WidgetsBinding.instance.addPostFrameCallback((_){
+      if(context.mounted)notify();
+    });
+    return child;
+  };
+}
+// Only mounted covers depend on preview completion. The paged queries,
+// sorting and scroll positions do not depend on the thumbnail bytes.
+class _PreviewScope extends InheritedNotifier<ValueNotifier<int>> {
+  const _PreviewScope({required super.notifier, required super.child});
+}
+
 class Art extends StatelessWidget {
-  const Art(this.id, {super.key, this.coverRef, this.fit = BoxFit.cover});
+  const Art(this.id, {super.key, this.coverRef, this.fit = BoxFit.cover, this.onDisplayed, this.next});
+  final Widget? next;
+  // Only mount another matching cover after the requested one has failed to load.
+  static Art tag(RowData row) {
+    final other = number(row,'alternate'), third = number(row,'nextCover');
+    return Art(number(row,'cover'), next: other > 0 ? Art(other, next: third > 0 ? Art(third) : null) : null);
+  }
+  final VoidCallback? onDisplayed;
   final int id;
   final String? coverRef;
   final BoxFit fit;
   @override
-  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
+  Widget build(BuildContext context) {
+    context.dependOnInheritedWidgetOfExactType<_PreviewScope>();
+    return _cover();
+  }
+
+  Widget _cover() => FutureBuilder<Uint8List?>(
+    key: ValueKey((id,coverRef)),
     future: Store.thumb(id, coverRef),
     builder: (context, snap) {
       if (snap.data case final bytes?)
         return Image.memory(
           bytes,
           fit: fit,
+          frameBuilder: _onDisplay(onDisplayed),
+          errorBuilder: (c, error, stack) => next ?? const Center(child:GlyphIcon(AppGlyphs.resources)),
           filterQuality: FilterQuality.low,
           width: double.infinity,
           height: double.infinity,
         );
+      if (snap.connectionState == ConnectionState.done && next != null) return next!;
       return ColoredBox(
         color: prism.Theme.of(context).colorScheme.surfaceContainerHighest,
         child: Center(
@@ -1410,16 +1458,29 @@ class PageFeed extends ChangeNotifier {
   bool ended = false;
   bool disposed = false;
   bool failed = false;
+  bool _retryVisible=false;
   int generation = 0;
   RowData params = {};
   bool needsReset = false;
   bool visible = true;
   bool dirty = false;
 
+  final _stale=<int>{};
+  final _durationPages = <int>{};
   void onChange() {
-    if (!invalidates(store.changes.value)) return;
+    final event = store.changes.value;
+    if (!invalidates(event)) {
+      if (endpoint == 'works' &&
+          (event.contains('preview_frames') || event.contains('preview_ready'))) {
+        for (var i = 0; i < rows.length; i += 40) {
+          _durationPages.add(i);
+        }
+        if (visible && _durationPages.isNotEmpty) notifyListeners();
+      }
+      return;
+    }
     if (visible) {
-      reload(preserve: true);
+      invalidate();
     } else {
       dirty = true;
     }
@@ -1429,7 +1490,72 @@ class PageFeed extends ChangeNotifier {
     visible = value;
     if (!visible || !dirty) return;
     dirty = false;
-    reload(preserve: true);
+    invalidate();
+  }
+
+  // Never collapse a long list to the first page for a background annotation.
+  // Re-read only pages built by the viewport, including its small cache extent.
+  void invalidate(){
+    if(rows.length<=40 || needsReset){
+      reload(preserve:true);
+      return;
+    }
+    ++generation;
+    _retryVisible=failed=busy=false;
+    for(int i=0;i<rows.length;i+=40){_stale.add(i);}
+    notifyListeners();
+  }
+
+  // Covers can finish after the feed and the tags. Fetch only missing
+  // durations for a mounted page without invalidating the media query.
+  Future<void> _durations(int start) async {
+    final token = generation;
+    final page = rows.skip(start).take(40).where(
+      (row) => row['kind'] == 'video' && number(row, 'duration') == 0,
+    ).toList();
+    if (page.isEmpty) return;
+    try {
+      final updates = await Store.list('previewDurations', {
+        'ids': [for (final row in page) number(row, 'id')],
+      });
+      if (disposed || token != generation || updates.isEmpty) return;
+      final durations = {for (final row in updates) row['root']: row['ms']};
+      for (final row in page) {
+        if (durations.containsKey(row['id'])) row['duration'] = durations[row['id']];
+      }
+      notifyListeners();
+    } on PlatformException catch (error) {
+      debugPrint('预览时长读取失败 ${error.code}');
+    }
+  }
+
+  void shown(int index){
+    final start=index-index%40;
+    if (_durationPages.remove(start) && !_stale.contains(start)) {
+      unawaited(_durations(start));
+    }
+    if(_stale.isEmpty)return;
+    if(!_stale.remove(start))return;
+    final token=generation;
+    scheduleMicrotask(() async{
+      if(disposed||token!=generation||start>=rows.length)return;
+      try{
+        final page=await Store.list(endpoint,{...params,'offset':start});
+        if(disposed||token!=generation||start>=rows.length)return;
+        final tail=start+40>=rows.length;
+        if(tail||page.length<40){
+          rows.replaceRange(start,rows.length,page);
+          _stale.removeWhere((i)=>i>=rows.length);
+          ended=page.length<40;
+        }else{
+          rows.setRange(start,start+40,page);
+        }
+      }on PlatformException{
+        if(disposed||token!=generation)return;
+        _retryVisible=failed=true;
+      }
+      notifyListeners();
+    });
   }
 
   void resetView() {
@@ -1438,7 +1564,7 @@ class PageFeed extends ChangeNotifier {
   }
 
   void onScroll() {
-    if (scroll.position.extentAfter < nearEnd) unawaited(more());
+    if (!failed&&scroll.position.extentAfter < nearEnd) unawaited(more());
   }
 
   void onSearch(String _) {
@@ -1449,6 +1575,9 @@ class PageFeed extends ChangeNotifier {
   void reload({bool preserve = false}) {
     debounce?.cancel();
     ++generation;
+    _stale.clear();
+    _durationPages.clear();
+    _retryVisible=false;
     params = {...?filter?.call(), 'q': search.text.trim()};
     needsReset = true;
     ended = false;
@@ -1464,15 +1593,20 @@ class PageFeed extends ChangeNotifier {
     final current = params;
     final reset = needsReset;
     final offset = reset ? 0 : rows.length;
+    final before = store.previews.value;
     busy = true;
     failed = false;
     notifyListeners();
     try {
       final result = await Store.list(endpoint, {...current, 'offset': offset});
       if (disposed || generation != token) return;
+      if (!reset && offset!=rows.length) return;
       if (reset) rows.clear();
       needsReset = false;
       rows.addAll(result);
+      if (endpoint == 'works' && before != store.previews.value) {
+        _durationPages.add(offset);
+      }
       ended = result.length < 40;
     } on PlatformException {
       if (disposed || generation != token) return;
@@ -1506,17 +1640,19 @@ class _LibraryFeed extends StatelessWidget {
     this.controls = const [],
     this.grid = false,
     this.dense = false,
+    this.wall = false,
     this.docked = false,
   });
   final PageFeed feed;
   final String empty;
   final IndexedWidgetBuilder tile;
   final List<Widget> controls;
-  final bool grid, docked, dense;
+  final bool grid, docked, dense, wall;
 
   @override
   Widget build(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    Widget visibleTile(BuildContext c,int i){feed.shown(i);return tile(c,i);}
     return Expanded(
       child: CustomScrollView(
         controller: feed.scroll,
@@ -1536,7 +1672,7 @@ class _LibraryFeed extends StatelessWidget {
                   ? const prism.ActivityIndicator()
                   : feed.failed
                   ? prism.TextButton(
-                      onPressed: missing ? feed.reload : feed.more,
+                      onPressed: missing||feed._retryVisible ? feed.invalidate : feed.more,
                       child: Text(missing ? '读取失败，重试' : '加载失败，重试'),
                     )
                   : Text(
@@ -1571,26 +1707,26 @@ class _LibraryFeed extends StatelessWidget {
                                   crossAxisSpacing: 4,
                                 ),
                             itemCount: feed.rows.length,
-                            itemBuilder: tile,
+                            itemBuilder: visibleTile,
                           )
                         : grid
                         ? SliverGrid.builder(
                             gridDelegate:
                                 SliverGridDelegateWithMaxCrossAxisExtent(
                                   maxCrossAxisExtent: 230,
-                                  childAspectRatio: _compactCaption(context)
+                                  childAspectRatio: wall ? .80 : _compactCaption(context)
                                       ? (scale > 1.4 ? 0.49 : 0.60)
                                       : 0.735,
                                   crossAxisSpacing: 10,
                                   mainAxisSpacing: 10,
                                 ),
                             itemCount: feed.rows.length,
-                            itemBuilder: tile,
+                            itemBuilder: visibleTile,
                           )
                         : SliverPrismList(
                             gap: 8,
                             itemCount: feed.rows.length,
-                            itemBuilder: tile,
+                            itemBuilder: visibleTile,
                           ),
                   ),
                   if (feed.busy || feed.failed)
@@ -1601,7 +1737,7 @@ class _LibraryFeed extends StatelessWidget {
                       ),
                     ),
                   SliverToBoxAdapter(
-                    child: SizedBox(height: docked ? 108 : 28),
+                    child: SizedBox(height: docked ? prism.NavigationDock.insetOf(context)+24 : 28),
                   ),
                 ],
               );
@@ -1657,6 +1793,7 @@ class WorkPage extends StatefulWidget {
     this.select = false,
     this.searchMode = false,
     this.initialRule = const {},this.shortcut=const {},
+    this.orderIds,
     this.nested = false,
     this.collection = 0,
     this.title = '资源',
@@ -1666,6 +1803,7 @@ class WorkPage extends StatefulWidget {
   final String author, title, initialKind;
   final bool searchMode, nested, select;
   final RowData initialRule,shortcut;
+  final List<int>? orderIds;
   final int collection;
   final RowData? creator;
   @override
@@ -1710,6 +1848,7 @@ class _WorkPageState extends State<WorkPage> {
   late String layout = label(widget.shortcut,'layout',label(store.appearance, 'workLayout', 'dense'));
   bool get grid => layout != 'list';
   RowData get scope => {
+    if (widget.orderIds != null) 'orderIds': widget.orderIds,
     'kind': kind,
     'author': author,
     'collection': widget.collection,
@@ -1748,6 +1887,7 @@ class _WorkPageState extends State<WorkPage> {
       'kind': kind,
       'author': author,
       'collection': widget.collection,
+      if (widget.orderIds != null) 'orderIds': widget.orderIds,
       if (visual.isNotEmpty) 'rule': visual,
       'days': days,
       'sort': sort,
@@ -1826,13 +1966,14 @@ class _WorkPageState extends State<WorkPage> {
                     _tool231('分析',()=>pushLibraryPage<void>(context,_Plan231(store,ids:chosen.keys.toList()))),
                     _tool231('更多',()async{
                       final op=await modal<String>(context,store:store,title:'已选 ${chosen.length} 件',content:Column(mainAxisSize:MainAxisSize.min,children:[
-                        for(final k in ['加入收藏夹','分享','删除','智能整理'])LibraryRow(title:Text(k),onTap:()=>Navigator.of(context).pop(k))
+                        for(final k in ['加入收藏夹','分享','删除','智能整理','试运行规则'])LibraryRow(title:Text(k),onTap:()=>Navigator.of(context).pop(k))
                       ]));
                       if(!context.mounted||op==null)return;
                       final ids=chosen.keys.toList();
                       if(op=='加入收藏夹')await addTo(context,store,ids);
                       if(op=='分享')await action(context,'share',{'ids':ids});
                       if(op=='智能整理')_inspect(context,store,ids);
+                       if(op=='试运行规则')await pushLibraryPage<void>(context,RulePage241(store,ids:ids,filter:{...feed.filter!(),'q':feed.search.text.trim()}));
                       if(op=='删除'&&await remove(context,store,chosen)&&mounted)setState(chosen.clear);
                     }),
                   ])),
@@ -2038,10 +2179,16 @@ class _WorkPageState extends State<WorkPage> {
   );
   Widget tile(BuildContext context, int i) {
     final row = feed.rows[i], id = number(row, 'id');
+    // A manual work-level tag has no frame anchor. Lead with playback in
+    // tag results without inventing an evidence time or losing local detail.
+    final wholeVideo = label(row,'kind') == 'video' &&
+        ['all','any'].any((k) => visual[k] is List && (visual[k] as List).isNotEmpty);
+    final direct = row['match'] != null || wholeVideo;
     void open() {
       if (multi || chosen.isNotEmpty) return toggle(row);
-      if (row['match'] != null) {
-        _playHit(context, store, _map(row['match']), fallback: row);
+      if (direct) {
+        final match = row['match'] == null ? <String,dynamic>{'item':id,'whole':true} : _map(row['match']);
+        _playHit(context, store, match, fallback: row);
         return;
       }
       openLocalWork(context, store, row);
@@ -2055,7 +2202,7 @@ class _WorkPageState extends State<WorkPage> {
           label: '画面与标签',
           onPressed: () => _inspect(context, store, [id]),
         ),
-        if (row['match'] != null)
+        if (direct)
           prism.PopupMenuItem(
             label: '作品详情',
             onPressed: () => openLocalWork(context, store, row),
@@ -2383,7 +2530,7 @@ class _CreatorPageState extends State<CreatorPage> {
             : widget.group.isEmpty
             ? '博主'
             : widget.group,
-        back: widget.picker || widget.manage || widget.group.isNotEmpty,
+        back: widget.picker || widget.manage || widget.group.isNotEmpty || Navigator.canPop(context),
         actions: [
           if (!widget.picker)
             _touch(
@@ -2680,7 +2827,7 @@ class CollectionsPage extends StatelessWidget {
   Widget build(BuildContext context) => LibraryPage(
     children: [
       Header(
-        '收藏',
+        '收藏',back:Navigator.canPop(context),
         actions: [
           MenuButton(
             store: store,
@@ -2961,14 +3108,20 @@ class _SettingsPageState extends State<SettingsPage> {
     child: Stack(
       fit: StackFit.expand,
       children: [
-        Offstage(offstage: aiOpen, child: settings(context)),
+        Offstage(
+          offstage: aiOpen,
+          child: ListenableBuilder(
+            listenable: store,
+            builder: (context, _) => settings(context),
+          ),
+        ),
         if (aiOpen) AiPage(store, onBack: () => setState(() => aiOpen = false)),
       ],
     ),
   );
   Widget settings(BuildContext context) => LibraryPage(
     children: [
-      const Header('设置'),
+      Header('设置',back:Navigator.canPop(context)),
       Expanded(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),

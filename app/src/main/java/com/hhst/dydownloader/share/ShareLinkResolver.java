@@ -21,12 +21,18 @@ public final class ShareLinkResolver {
       return Result.unsupported();
     }
     String url = firstUrl.get();
-    if (HostAllowList.matches(url, TIKTOK_HOST_SUFFIXES)) {
-      LinkKind kind = inferTikTokKind(url);
+    URI uri;
+    try {
+      uri = URI.create(url);
+    } catch (IllegalArgumentException malformed) {
+      return Result.unsupported();
+    }
+    if (HostAllowList.matchesParsed(uri, TIKTOK_HOST_SUFFIXES)) {
+      LinkKind kind = inferTikTokKind(uri);
       return kind == LinkKind.UNKNOWN ? Result.unsupported() : new Result(Platform.TIKTOK, kind, url);
     }
-    if (HostAllowList.matches(url, DOUYIN_HOST_SUFFIXES)) {
-      LinkKind kind = inferDouyinKind(url);
+    if (HostAllowList.matchesParsed(uri, DOUYIN_HOST_SUFFIXES)) {
+      LinkKind kind = inferDouyinKind(uri);
       return kind == LinkKind.UNKNOWN ? Result.unsupported() : new Result(Platform.DOUYIN, kind, url);
     }
     return Result.unsupported();
@@ -36,21 +42,29 @@ public final class ShareLinkResolver {
     return resolve(text).supported();
   }
 
-  private static LinkKind inferDouyinKind(String url) {
-    URI uri = URI.create(url);
+  private static final class Douyin {
+    static final Pattern WORK = Pattern.compile("^/(?:video|note|slides|share/video|share/note|share/slides)/\\d{19}(?:/.*)?$");
+    static final Pattern MIX = Pattern.compile("^/(?:share/)?collection/\\d{5,25}/?$");
+    static final Pattern ACCOUNT = Pattern.compile("^/(?:share/)?user/[^/]+/?$");
+    static final Pattern WORK_QUERY = Pattern.compile("(?:^|&)(?:modal_id|aweme_id)=\\d{19}(?:&|$)");
+    static final Pattern MIX_QUERY = Pattern.compile("(?:^|&)(?:mix_id|mixid|collectionid)=\\d{5,25}(?:&|$)");
+    static final Pattern ACCOUNT_QUERY = Pattern.compile("(?:^|&)(?:sec_user_id|secuid)=[^&]+(?:&|$)");
+  }
+
+  private static LinkKind inferDouyinKind(URI uri) {
     String host = normalize(uri.getHost());
     String path = normalize(uri.getPath());
     String query = normalize(uri.getRawQuery());
-    if (path.matches("^/(?:video|note|slides|share/video|share/note|share/slides)/\\d{19}(?:/.*)?$")
-        || hasQueryValueMatching(query, "\\d{19}", "modal_id", "aweme_id")) {
+    if (Douyin.WORK.matcher(path).matches()
+        || (!query.isEmpty() && Douyin.WORK_QUERY.matcher(query).find())) {
       return LinkKind.WORK;
     }
-    if (path.matches("^/(?:share/)?collection/\\d{5,25}/?$")
-        || hasNumericQueryValue(query, "mix_id", "mixid", "collectionid")) {
+    if (Douyin.MIX.matcher(path).matches()
+        || (!query.isEmpty() && Douyin.MIX_QUERY.matcher(query).find())) {
       return LinkKind.MIX;
     }
-    if (path.matches("^/(?:share/)?user/[^/]+/?$")
-        || hasQueryValue(query, "sec_user_id", "secuid")) {
+    if (Douyin.ACCOUNT.matcher(path).matches()
+        || (!query.isEmpty() && Douyin.ACCOUNT_QUERY.matcher(query).find())) {
       return LinkKind.ACCOUNT;
     }
     if (host.equals("v.douyin.com") && path.length() > 1) {
@@ -59,42 +73,31 @@ public final class ShareLinkResolver {
     return LinkKind.UNKNOWN;
   }
 
-  private static LinkKind inferTikTokKind(String url) {
-    URI uri = URI.create(url);
+  private static final class TikTok {
+    static final Pattern MIX = Pattern.compile("^/@[^/]+/(?:collection|playlist)/.+");
+    static final Pattern ACCOUNT = Pattern.compile("^/@[^/]+/?$");
+    static final Pattern SHORT = Pattern.compile("^/t/[^/]+/?$");
+    static final Pattern WORK = Pattern.compile("^/@[^/]+/(?:video|photo)/\\d{19}(?:/.*)?$");
+    static final Pattern MIX_QUERY = Pattern.compile("(?:^|&)(?:collectionid|playlistid)=\\d{5,25}(?:&|$)");
+  }
+
+  private static LinkKind inferTikTokKind(URI uri) {
     String host = normalize(uri.getHost());
     String path = normalize(uri.getPath());
     String query = normalize(uri.getRawQuery());
-    if (path.matches("^/@[^/]+/(?:collection|playlist)/.+")
-        || hasNumericQueryValue(query, "collectionid", "playlistid")) {
+    if (TikTok.MIX.matcher(path).matches()
+        || (!query.isEmpty() && TikTok.MIX_QUERY.matcher(query).find())) {
       return LinkKind.MIX;
     }
-    if (path.matches("^/@[^/]+/?$")) {
+    if (TikTok.ACCOUNT.matcher(path).matches()) {
       return LinkKind.ACCOUNT;
     }
     if (((host.equals("vm.tiktok.com") || host.equals("vt.tiktok.com")) && path.length() > 1)
-        || path.matches("^/t/[^/]+/?$")
-        || path.matches("^/@[^/]+/(?:video|photo)/\\d{19}(?:/.*)?$")) {
+        || TikTok.SHORT.matcher(path).matches()
+        || TikTok.WORK.matcher(path).matches()) {
       return LinkKind.WORK;
     }
     return LinkKind.UNKNOWN;
-  }
-
-  private static boolean hasNumericQueryValue(String query, String... names) {
-    return hasQueryValueMatching(query, "\\d{5,25}", names);
-  }
-
-  private static boolean hasQueryValue(String query, String... names) {
-    return hasQueryValueMatching(query, "[^&]+", names);
-  }
-
-  private static boolean hasQueryValueMatching(String query, String valuePattern, String... names) {
-    if (query.isBlank()) return false;
-    for (String name : names) {
-      if (Pattern.compile("(?:^|&)" + name + "=" + valuePattern + "(?:&|$)")
-          .matcher(query)
-          .find()) return true;
-    }
-    return false;
   }
 
   private static String normalize(String text) {

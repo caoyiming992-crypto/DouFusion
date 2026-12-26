@@ -46,6 +46,10 @@ public class PersonalTest {
    assertEquals(Set.of("黑丝","过膝袜","靴子","手势舞","眼镜"),lex.match("#OOTD 黑丝袜＋过膝袜 #靴子#手势舞 #眼镜娘 #眼镜"));
    assertEquals(Set.of("短靴","黑框眼镜","连衣裙"),lex.match("今天穿了短靴搭连衣裙 #黑框眼镜"));
    assertTrue(lex.match("没穿黑丝，也没有靴子 #ootd #不是手势舞 #黑丝绒 #短靴还是长靴？").isEmpty());
+   assertFalse(lex.match("今天不穿#黑丝 #眼镜").contains("黑丝"));
+   assertTrue(lex.match("今天不穿#黑丝 #眼镜").contains("眼镜"));
+   assertFalse(lex.match("午餐青椒肉丝 #灰丝绒 #白丝带").contains("肤色丝袜"));
+   assertFalse(lex.match("午餐青椒肉丝 #灰丝绒 #白丝带").contains("灰丝"));
    assertTrue(lex.match("自定义词 限制展示 #ootd").isEmpty());
    assertTrue(lex.match("#无框眼镜 #不穿高跟鞋").equals(Set.of("无框眼镜")));
    assertEquals(Set.of("手势舞"),AiRules.visible(Set.of("手势舞","舞蹈")));
@@ -152,6 +156,8 @@ public class PersonalTest {
    a.finish(LIMITS,WEIGHTS,0,0);assertEquals(3,a.eff);assertTrue(a.groups.contains("近期上头"));
  }
  @Test public void suggestions(){
+   for(var e:AiRules.PARENT.entrySet())assertTrue(e.getKey(),nested(List.of(e.getKey(),e.getValue())));
+   assertFalse(nested(List.of("白衬衫","眼镜")));
    var pool=new ArrayList<Work>();var profile=new Profile();
    for(int i=1;i<=3;i++){
      var w=new Work();w.id=i;w.age=0;w.who=i==2?"b":"a";

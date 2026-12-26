@@ -1,6 +1,7 @@
 part of 'main.dart';
 
 const _groupTables = {
+  'rules',
   'resources',
   'ai_hit',
   'ai_state',
@@ -32,7 +33,7 @@ const _tints = [
 ];
 List<String> _strings(Object? list) => (list as List? ?? []).cast<String>();
 String _summary(RowData r) {
-  final parts = <String>[
+  final parts = <String>{
     if (label(r, 'name').isNotEmpty) label(r, 'name'),
     for (final k in ['all', 'any', 'no'])
       if (_strings(r[k]).isNotEmpty)
@@ -52,7 +53,7 @@ String _summary(RowData r) {
     if (number(r, 'since') > 0 || number(r, 'until') > 0) '日期范围',
     if (r['available'] != null) r['available'] == true ? '原件可用' : '缺少原件',
     if (_states.containsKey(r['state'])) _states[r['state']]!,
-  ];
+  };
   return parts.join(' · ');
 }
 
@@ -130,7 +131,6 @@ List<RowData> _frequent(RowData data) {
     ...rules.where((r) => r['pinned'] == true),
     ...recent,
     ...Store.rowList(data['tags'])
-        .take(8)
         .map(
           (t) => <String, Object?>{
             'name': t['tag'],
@@ -211,7 +211,7 @@ class _HomeGroupsState extends State<_HomeGroups> {
       if (snap.hasError)
         return _jump(
           '分组读取失败，重试',
-          () => setState(() => future = _groups({}, home: true)),
+          () => setState(() { future = _groups({}, home: true); }),
         );
       if (list.isEmpty)
         return _jump('添加快捷分组', () => _editHome(c, widget.store));
@@ -704,7 +704,7 @@ class _GroupCenterState extends State<GroupCenter> {
                       onTap: () async {
                         await pushLibraryPage<void>(
                           c,
-                          _Words(store, _map(data['words'])),
+                          _Words(store, _map(data['words']),_map(data['words']).containsKey('受限风格')),
                         );
                         if (mounted) refresh();
                       },
@@ -827,7 +827,7 @@ class _GroupCenterState extends State<GroupCenter> {
                           : '尚无标签，可在作品中手动添加或前往分析',
                     ),
                   if(search.isNotEmpty)for (final t in tags) LibraryRow(
-                    leading:SizedBox.square(dimension:42,child:LibraryClip(child:Art(number(t,'cover')))),
+                    leading:SizedBox.square(dimension:42,child:LibraryClip(child:Art.tag(t))),
                     title:Text(label(_map(data['display']),label(t,'tag'),label(t,'tag'))),
                     trailing:Text('${t["count"]} 件'),
                     onTap:()=>open({'all':[t['tag']]})),
@@ -938,12 +938,14 @@ class GroupFilter extends StatefulWidget {
     this.scope = const {},
     this.editing = false,
     this.applyToList = false,
+    this.quick = false,
     this.category = 0,
   });
   final Store store;
   final RowData data, initial, scope;
   final bool editing, applyToList;
   final int category;
+  final bool quick;
   @override
   State<GroupFilter> createState() => _GroupFilterState();
 }
@@ -1007,6 +1009,7 @@ class _GroupFilterState extends State<GroupFilter> {
             ...widget.scope,
             'rule': rule,
             'sequence': token,
+            if(widget.quick) 'facets':true,
           }),
         );
         if (mounted && token == generation) setState(() => preview = result);
@@ -1016,6 +1019,60 @@ class _GroupFilterState extends State<GroupFilter> {
       }
     });
   }
+
+
+  Widget quickSheet(BuildContext c){
+    final q=search.text.trim().toLowerCase();
+    final seen=<String>{};
+    final display=_map(widget.data['display']);
+    final present=Store.rowList(preview?['tags']??widget.data['tags']).where((t)=>number(t,'count')>0&&seen.add(label(t,'tag'))).toList();
+    for(final item in present)item['name']=display[item['tag']]??item['tag'];
+    final selected={...include,...exclude};
+    final shown=present.where((t)=>!selected.contains(label(t,'tag'))&&_matchTag(t,q,aliases));
+    void update(VoidCallback edit){edit();refresh();}
+    return SafeArea(top:false,child:Padding(padding:EdgeInsets.fromLTRB(16,4,16,12+MediaQuery.viewInsetsOf(c).bottom),
+      child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Row(children:[
+          Expanded(child:_title240(c,'筛选作品')),
+          _round(c,'关闭',const GlyphIcon(Glyphs.close),()=>Navigator.pop(c)),
+        ]),
+        Flexible(child:ListView(shrinkWrap:true,children:[
+          _search(c,store,'搜索可用标签',(v)=>setState((){}),controller:search),
+          const SizedBox(height:10),
+          if(selected.isNotEmpty)Wrap(spacing:6,runSpacing:6,children:[
+            for(final k in selected)prism.Chip(
+              label:'${exclude.contains(k)?"排除 ":""}${label(display,k,k)} ×',selected:true,
+              onPressed:()=>toggle(k,removeFrom:exclude.contains(k))),
+          ]),
+          _strip231([
+            for(final action in ['同时包含','任一符合','排除'])
+              prism.Chip(label:action,selected:negative?action=='排除':action==(any?'任一符合':'同时包含'),
+                onPressed:()=>update((){negative=action=='排除';if(!negative)any=action=='任一符合';})),
+            prism.Chip(label:'同一画面',selected:r['same']==true,onPressed:()=>update(()=>r['same']=r['same']!=true)),
+          ]),
+          if(error.isNotEmpty)Text(error)
+          else if(shown.isEmpty&&preview!=null)_caption240(c,'没有其他可用标签，试试移除上面的条件。')
+          else Wrap(spacing:6,runSpacing:6,children:[
+            for(final item in shown.take(q.isEmpty&&!moreWords?15:80))
+              prism.Chip(label:'${_name240(item)} · ${number(item,"count")}',onPressed:()=>toggle(label(item,'tag'))),
+            if(shown.length>15&&q.isEmpty&&!moreWords)_jump('更多标签',()=>setState(()=>moreWords=true)),
+          ]),
+          const SizedBox(height:12),
+          _segment(c,store,primaryKinds,label(r,'kind'),(k)=>update(()=>r['kind']=k)),
+          if(counted && number(preview!,'count')==0)
+            _caption240(c,r['same']==true?'没有同一画面的共同证据。试试取消同一画面。':
+              exclude.isNotEmpty?'排除条件只接受已完成且覆盖完整的作品。':'当前组合没有作品，可单独移除条件。'),
+          const SizedBox(height:6),
+        ])),
+        _pair240(c,counted?'看 ${number(preview!,"count")} 件作品':'查询中…',
+          (){if(counted)Navigator.pop(c,rule);},'清空',reset),
+        _strip231([
+          _jump('保存标签组合',save),
+          _jump('更多筛选',()=>Navigator.pop(c,{...rule,'_more':true})),
+        ]),
+      ])));
+  }
+  bool get counted=>preview!=null&&error.isEmpty;
 
   void toggle(String name, {bool? removeFrom}) {
     final key = norm(name), neg = removeFrom ?? negative;
@@ -1031,7 +1088,7 @@ class _GroupFilterState extends State<GroupFilter> {
       }
       target.add(key);
     }
-    if (neg) negative = false;
+    if (neg&&!widget.quick) negative = false;
     refresh();
   }
 
@@ -1325,6 +1382,7 @@ class _GroupFilterState extends State<GroupFilter> {
   );
   @override
   Widget build(BuildContext c) {
+    if(widget.quick)return quickSheet(c);
     final width = MediaQuery.sizeOf(c).width;
     final q = search.text.trim().toLowerCase();
     final unique = <String, String>{};

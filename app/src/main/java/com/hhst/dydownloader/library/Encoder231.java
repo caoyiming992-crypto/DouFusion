@@ -1,82 +1,166 @@
 package com.hhst.dydownloader.library;
 
-import ai.onnxruntime.*;
 import android.content.Context;
 import android.graphics.*;
 import java.io.*;
-import java.nio.*;
-import java.nio.channels.FileChannel;
 import java.util.*;
 
 /** Both towers share the SigLIP2 base-p16-224 embedding space. Only the image tower runs on the phone. */
 final class Encoder231 implements AutoCloseable {
   static final String MODEL="siglip2-224-int8-dedd1e35-v1";
   static final int N=768, SIDE=224, AREA=SIDE*SIDE;
-  private final OrtSession session;
-  private final Map<String,List<float[]>> concepts=new LinkedHashMap<>();
-  static boolean installed(Context c){
-    try(var f=c.getAssets().openFd("offline/siglip2.onnx")){return f.getLength()==94553333;}
-    catch(IOException e){return false;}
-  }
+  // Callers own a short lease, not an independent 94 MB model. The last lease may be
+  // reacquired across a time-slice boundary; no idle process is kept alive.
+  private static Core active;
+  private static int users;
+  private static long lastLease;
+  private static java.util.concurrent.ScheduledFuture<?> expiry;
+  private final Core core;
+  private boolean closed;
+  final boolean cold;
   Encoder231(Context c)throws IOException{
-    try(var data=new DataInputStream(new BufferedInputStream(c.getAssets().open("offline/concepts.bin")))){
+    synchronized(Encoder231.class){
+      if(expiry!=null){expiry.cancel(false);expiry=null;}
+      cold=active==null;
+      if(cold)active=new Core(c);
+      core=active;users++;lastLease++;
+    }
+  }
+  static synchronized void trim(){trim(lastLease);}
+  private static synchronized void trim(long lease){
+    if(lease!=lastLease||users!=0||active==null)return;
+    // Do not let a new borrower open a second set of native sessions during teardown.
+    active.general.close();
+    if(active.marqo!=null)active.marqo.close();
+    if(active.regions!=null)active.regions.close();
+    active=null;expiry=null;
+  }
+  @Override public void close()throws IOException{
+    synchronized(Encoder231.class){
+      if(closed)return;
+      closed=true;
+      if(--users==0){
+        long lease=lastLease;
+        expiry=AnalysisJob.idleModel(()->trim(lease));
+      }
+    }
+  }
+  static boolean installed(Context c){
+    return ImageTower.Model.GENERAL.installed(c);
+  }
+  ImageTower engine(ImageTower.Model model)throws IOException{
+    synchronized(core){
+      switch(model){
+        case OUTFIT:
+          if(core.marqo==null)core.marqo=new ImageTower(core.context,model);
+          return core.marqo;
+        case REGION:
+          if(core.regions==null)core.regions=new ImageTower(core.context,model);
+          return core.regions;
+        default:return core.general;
+      }
+    }
+  }
+  private static final class Core {
+    final ImageTower general;
+    ImageTower marqo,regions;
+    final Context context;
+    final Map<String,List<float[]>> concepts,contrast;
+    Map<String,List<float[]>> fashion;
+    Core(Context c)throws IOException{
+      concepts=read(c,"concepts",N);
+      contrast=read(c,"context",N);
+      context=c.getApplicationContext();
+    general=new ImageTower(context,ImageTower.Model.GENERAL);
+    }
+  }
+  // Only needed by the explicit "why" lookup. Never start a model session to
+  // inspect the list of supported concepts.
+  private static Set<String> supported;
+  static synchronized boolean supports(Context c,String key)throws IOException{
+    if(supported==null)supported=Set.copyOf(active==null?read(c,"concepts",N).keySet():active.concepts.keySet());
+    return GarmentVision.direct(key)||supported.contains(key);
+  }
+  static Map<String,List<float[]>> read(Context c,String name,int dim)throws IOException{
+    var result=new LinkedHashMap<String,List<float[]>>();
+    try(var data=new DataInputStream(new BufferedInputStream(c.getAssets().open("offline/"+name+".bin")))){
+      if(dim==512 && (data.readInt()!=0x44464d43||data.read()!=1))throw new IOException("本机模型词向量版本不符");
+      // Model tables use DataOutputStream's big-endian float layout.
+      byte[] block=new byte[dim*Float.BYTES];
+      var values=java.nio.ByteBuffer.wrap(block).asFloatBuffer();
       for(int ch;(ch=data.read())!=-1;){
         var key=new ByteArrayOutputStream();
         while(ch!='\n'){if(ch<0)throw new EOFException();key.write(ch);ch=data.read();}
-        var v=new float[N];for(int k=0;k<N;k++)v[k]=data.readFloat();
-        concepts.computeIfAbsent(key.toString("UTF-8"),k->new ArrayList<>()).add(v);
+        var group=result.computeIfAbsent(key.toString("UTF-8"),k->new ArrayList<>());
+        for(int i=dim==512?data.readUnsignedByte():1;i>0;i--){
+          var v=new float[dim];data.readFully(block);values.rewind();values.get(v);
+          group.add(v);
+        }
       }
     }
-    // Uncompressed signed APK asset, read-only mapping. No second model install or network fetch.
-    try(var fd=c.getAssets().openFd("offline/siglip2.onnx");var in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(android.os.ParcelFileDescriptor.dup(fd.getFileDescriptor()));var opt=new OrtSession.SessionOptions()){
-      var buf=in.getChannel().map(FileChannel.MapMode.READ_ONLY,fd.getStartOffset(),fd.getLength());
-      opt.setIntraOpNumThreads(1);opt.setInterOpNumThreads(1);opt.setCPUArenaAllocator(false);
-      opt.addConfigEntry("session.intra_op.allow_spinning","0");
-      session=OrtEnvironment.getEnvironment().createSession(buf,opt);
-    }catch(OrtException|LinkageError e){throw new IOException("本机模型加载失败 · 检查版本与设备支持",e);}
+    return result;
   }
   static float dot(float[] a,float[] b){
-    float s=0;for(int k=0;k<N;k++)s+=a[k]*b[k];return s;
+    if(a.length!=b.length)throw new IllegalArgumentException("向量空间不匹配");
+    float s=0;for(int k=0;k<a.length;k++)s+=a[k]*b[k];return s;
+  }
+  static Map<String,Float> scores(Map<String,List<float[]>> table,float[] v){
+    var scores=new LinkedHashMap<String,Float>();
+    for(var e:table.entrySet()){
+      float best=-1;
+      for(float[] p:e.getValue())best=Math.max(best,dot(v,p));
+      scores.put(e.getKey(),best);
+    }
+    return scores;
+  }
+  Map<String,Float> contrast(float[] general){return scores(core.contrast,general);}
+  Map<String,Float> garment(float[] feature)throws IOException{
+    synchronized(core){
+      if(core.fashion==null)core.fashion=read(core.context,"outfit",512);
+      return scores(core.fashion,feature);
+    }
   }
   static float[] norm(float[] v){
     float n=(float)Math.sqrt(dot(v,v));if(!(n>0))throw new IllegalArgumentException("无有效视觉向量");
-    for(int k=0;k<N;k++)v[k]/=n;
+    for(int k=0;k<v.length;k++)v[k]/=n;
     return v;
   }
-  static String pack(float[] v){
-    byte[] out=new byte[N];
+  static byte[] quantize(float[] v){
+    byte[] out=new byte[v.length];
     float scale=0;for(float x:v)scale=Math.max(scale,Math.abs(x));
-    for(int k=0;k<N;k++)out[k]=(byte)Math.round(v[k]*127f/scale);
-    return Base64.getEncoder().encodeToString(out);
+    for(int k=0;k<v.length;k++)out[k]=(byte)Math.round(v[k]*127f/scale);
+    return out;
   }
-  static float[] unpack(String s){
-    var bytes=Base64.getDecoder().decode(s);
-    var v=new float[N];for(int i=0;i<N;i++)v[i]=bytes[i];return norm(v);
+  static String pack(float[] v){return Base64.getEncoder().encodeToString(quantize(v));}
+  static float[] unpack(String s){return unpack(Base64.getDecoder().decode(s));}
+  static float[] unpack(byte[] raw){
+    if(raw.length!=N)throw new IllegalArgumentException("向量版本不一致");
+    var v=new float[N];for(int i=0;i<N;i++)v[i]=raw[i];return norm(v);
   }
-  private final float[] input=new float[3*AREA];
-  private final int[] pixels=new int[AREA];
+  long inferStartNs,inferEndNs;
   float[] embed(byte[] jpeg)throws IOException{
     var bitmap=BitmapFactory.decodeByteArray(jpeg,0,jpeg.length);
     if(bitmap==null)throw new IOException("画面解码失败");
-    var scaled=Bitmap.createScaledBitmap(bitmap,SIDE,SIDE,true);
-    scaled.getPixels(pixels,0,SIDE,0,0,SIDE,SIDE);
-    if(bitmap!=scaled)bitmap.recycle();
-    scaled.recycle();
-    for(int k=0;k<AREA;k++)for(int j=0;j<3;j++)input[j*AREA+k]=((pixels[k]>>(16-j*8))&255)/127.5f-1;
-    try(var tensor=OnnxTensor.createTensor(OrtEnvironment.getEnvironment(),FloatBuffer.wrap(input),new long[]{1,3,SIDE,SIDE});
-        var result=session.run(Map.of("pixel_values",tensor),Set.of("pooler_output"))){
-      return norm(((float[][])result.get(0).getValue())[0]);
-    }catch(OrtException e){throw new IOException("本机模型推理失败",e);}
+    try{return embed(bitmap);}finally{bitmap.recycle();}
+  }
+  float[] embed(Bitmap bitmap)throws IOException{
+    return embed(bitmap,null);
+  }
+  float[] embed(Bitmap bitmap,AiFrames.Guard guard)throws IOException{
+    synchronized(core.general){
+      var v=core.general.vector(bitmap,null,guard);
+      inferStartNs=core.general.started;
+      inferEndNs=core.general.ended;
+      return v;
+    }
   }
   record Hit(String tag,float similarity,float margin){}
   List<Hit> classify(float[] v){
-    var scores=new HashMap<String,Float>();
-    for(var entry:concepts.entrySet())for(var text:entry.getValue())scores.merge(entry.getKey(),dot(v,text),Math::max);
+    var scores=scores(core.concepts,v);
     float bg=scores.remove("_");
     List<Hit> out=new ArrayList<>();
     scores.forEach((k,s)->{if(s>=.08f&&s>bg+.009f)out.add(new Hit(k,s,s-bg));});
     out.sort(Comparator.comparingDouble(Hit::similarity).reversed());
     return out;
   }
-  @Override public void close()throws IOException{try{session.close();}catch(OrtException e){throw new IOException(e);}}
 }

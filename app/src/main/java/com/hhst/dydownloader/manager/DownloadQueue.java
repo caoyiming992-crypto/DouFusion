@@ -344,6 +344,17 @@ public final class DownloadQueue {
 
   public static synchronized boolean hasWaitingTasks() { return !admitting.isEmpty() || peekNextQueuedTask() != null; }
 
+  /** Background work yields from admission through address resolution, even
+   * before the transfer has opened its first socket. No snapshots or DB reads. */
+  public static synchronized boolean hasActiveTasks() {
+    if (!admitting.isEmpty()) return true;
+    for (DownloadTask task : TASKS) {
+      var state = task.getStatus();
+      if (state == DownloadTask.Status.DOWNLOADING || state == DownloadTask.Status.QUEUED) return true;
+    }
+    return false;
+  }
+
   public static synchronized List<DownloadTask> getTasks() {
     return copyTasks(TASKS);
   }
@@ -472,6 +483,8 @@ public final class DownloadQueue {
   }
 
   private static volatile long lastCommitNanos;
+  /** A live download completion already has an owner for the hand-off. */
+  public static boolean hasCommittedInProcess() { return lastCommitNanos != 0; }
 
   /** Background analysis only. Admission already signals this monitor on commit or rollback.
    * timedWait releases it while parked. The caller rechecks Room and cancellation after waking. */

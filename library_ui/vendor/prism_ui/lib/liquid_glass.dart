@@ -1321,6 +1321,7 @@ abstract final class _GlassProgram {
   /// Final: a bundled shader that failed once fails again, and every attempt
   /// loads synchronously on the UI isolate.
   static var _failed = false;
+  static var recorded = false;
   static final _waiting = <VoidCallback>{};
 
   static ui.FragmentProgram? request(VoidCallback onLoaded) {
@@ -1543,6 +1544,11 @@ class _LiquidGlassLayer extends Layer {
       }
     }
     _hold(recorder.endRecording());
+    // Distinguish an actual sampled draw from loading the asset or using frost.
+    if (!_GlassProgram.recorded && program != null) {
+      _GlassProgram.recorded = true;
+      debugPrint('Prism: first sampled draw $_shaderAsset');
+    }
     _captureKey = (atlas, outline, blendMode, program, uniforms);
   }
 

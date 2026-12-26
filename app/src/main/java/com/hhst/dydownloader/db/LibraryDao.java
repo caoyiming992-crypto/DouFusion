@@ -9,12 +9,28 @@ import java.util.List;
 
 @Dao
 public abstract class LibraryDao {
-  @Query("""
-      SELECT * FROM resources r WHERE r.id > :after AND r.downloadPath IS NOT NULL
+  private static final String FILES = """
+      FROM resources r WHERE r.id > :after AND r.downloadPath IS NOT NULL
         AND r.downloadPath <> '' AND (r.isLeaf = 1 OR NOT EXISTS
           (SELECT 1 FROM resources c WHERE c.parentId = r.id))
-        ORDER BY r.id LIMIT 64
-      """)
+      """;
+
+  // Older videos can have a cover child without a separate video row.
+  // Include the root in that case, without changing original-copy/deletion scope.
+  private static final String PREVIEWS = """
+      FROM resources r WHERE r.id > :after AND r.downloadPath IS NOT NULL
+        AND trim(r.downloadPath) <> '' AND r.downloadPath NOT LIKE 'http://%' AND r.downloadPath NOT LIKE 'https://%'
+        AND (r.isLeaf = 1 OR NOT EXISTS (SELECT 1 FROM resources c WHERE c.parentId=r.id
+          AND (coalesce(r.type,'') <> 'VIDEO' OR coalesce(c.sourceKey,'') NOT LIKE '%#cover')))
+      """;
+
+  @Query("SELECT count(*) " + PREVIEWS)
+  public abstract long previewCount(long after);
+
+  @Query("SELECT * " + PREVIEWS + " ORDER BY r.id LIMIT 64")
+  public abstract List<ResourceEntity> previewPage(long after);
+
+  @Query("SELECT * " + FILES + " ORDER BY r.id LIMIT 64")
   public abstract List<ResourceEntity> originalPage(long after);
 
   @Query("""
