@@ -220,6 +220,9 @@ class _AutoState extends State<_AutoCard> with _VisibleRefresh<_AutoCard>{
       else ...[control,const SizedBox(height:10),actions],
       _repairRow250(c,store,home:true),
       if(notice.isNotEmpty)_caption240(c,notice),
+      if(label(r,'delivery').isNotEmpty)LibraryRow(
+        title:Text(label(r,'delivery')),trailing:const Text('查看设置'),
+        onTap:()async{await _library(c,store,4);if(mounted)refresh();}),
       if(running+waiting>0)_touch(Row(children:[
         Expanded(child:_caption240(c,'正在处理 $running 件 · 等待 $waiting 件')),
         _caption240(c,'查看任务',color:_ink(c).primary),const GlyphIcon(Glyphs.chevronForward,size:15)

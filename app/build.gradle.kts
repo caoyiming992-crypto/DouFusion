@@ -5,7 +5,7 @@ plugins {
 
 android {
     sourceSets["main"].assets.srcDir(rootProject.file(".models/assets"))
-    androidResources.noCompress += "onnx"
+    androidResources.noCompress += listOf("onnx", "task", "tflite", "gguf")
     namespace = "com.hhst.dydownloader"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
@@ -18,7 +18,7 @@ android {
         applicationId = "org.doufusion.personal"
         minSdk = 34
         targetSdk = 36
-        versionCode = 35
+        versionCode = 36
         versionName = "2.5.0"
         ndk.abiFilters += "arm64-v8a"
         if (providers.gradleProperty("arm64Only").orNull != "true") ndk.abiFilters += "x86_64"
@@ -57,6 +57,7 @@ kotlin {
 
 dependencies {
     implementation(files(rootProject.file(".models/ort.aar")))
+    implementation(files(rootProject.file(".models/litert-api.aar"), rootProject.file(".models/litert.aar")))
     implementation("org.doufusion.media.library_ui:flutter_release:1.0")
     compileOnly("de.robv.android.xposed:api:82")
     implementation(libs.appcompat)

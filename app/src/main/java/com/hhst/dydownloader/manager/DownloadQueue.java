@@ -346,13 +346,28 @@ public final class DownloadQueue {
 
   /** Background work yields from admission through address resolution, even
    * before the transfer has opened its first socket. No snapshots or DB reads. */
+  private static long waitingSince;
+  private static DownloadTask firstWaiting;
+
   public static synchronized boolean hasActiveTasks() {
     if (!admitting.isEmpty()) return true;
+    DownloadTask queued = null;
     for (DownloadTask task : TASKS) {
       var state = task.getStatus();
-      if (state == DownloadTask.Status.DOWNLOADING || state == DownloadTask.Status.QUEUED) return true;
+      if (state == DownloadTask.Status.DOWNLOADING) {
+        firstWaiting = null;
+        return true;
+      }
+      if (queued == null && state == DownloadTask.Status.QUEUED) queued = task;
     }
-    return false;
+    // Allow connection setup first. A durable queue waiting for network is
+    // not an active transfer. The worker rechecks this at each decode boundary.
+    long now = System.nanoTime();
+    if (queued != firstWaiting) {
+      firstWaiting = queued;
+      waitingSince = now;
+    }
+    return queued != null && now - waitingSince < 3_000_000_000L;
   }
 
   public static synchronized List<DownloadTask> getTasks() {

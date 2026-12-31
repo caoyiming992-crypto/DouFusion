@@ -18,6 +18,7 @@ final class Device231 implements AutoCloseable {
   final AiLibrary ai;
   final AiIndex db;
   Encoder231 encoder;
+  private Landmarks250 landmarks;
   static final String LOCKED="""
       AND history=0 AND adult=0 AND EXISTS(SELECT 1 FROM df_mode WHERE device=1)
       AND EXISTS(SELECT 1 FROM df_run r JOIN library_works w ON w.id=r.work
@@ -34,7 +35,7 @@ final class Device231 implements AutoCloseable {
   }
   final Local23 model;
   Device231(AiLibrary ai){this.ai=ai;db=ai.index;model=new Local23(ai);}
-  @Override public void close()throws IOException{if(encoder!=null)encoder.close();}
+  @Override public void close()throws IOException{if(landmarks!=null)landmarks.close();if(encoder!=null)encoder.close();}
   int consecutive;
   private Run240 lane;
   private static long now(){return android.os.SystemClock.elapsedRealtime();}
@@ -98,10 +99,10 @@ final class Device231 implements AutoCloseable {
   }
   // Embeddings and taught boxes stay in their existing coordinate space.
   // Only re-evaluate affected cached decisions when analysis is requested.
-  private static final int DECISIONS=4;
+  private static final int DECISIONS=5;
   private static boolean reusable(ObjectNode saved){
     if(saved==null||saved.path("localRetry").asBoolean())return false;
-    if(saved.path("decisionsVersion").asInt()<DECISIONS&&saved.has("outfit"))return false;
+    if(saved.path("decisionsVersion").asInt()<DECISIONS&&(saved.has("outfit")||saved.has("motion")))return false;
     if(saved.path("decisionsVersion").asInt()<2)
       for(var h:saved.path("decisions"))if(h.has("layer")&&h.path("corrected").asBoolean())return false;
     return true;
@@ -202,6 +203,12 @@ final class Device231 implements AutoCloseable {
         var scene=prepared.scene;
         f=prepared.frame;
         v=prepared.vector;
+        // Never delay the provisional label. Landmark checks run once on the
+        // accepted bitmap and are cached with its versioned visual decision.
+        if(track.equals("frame")&&f.path("motion").has("dance")){
+          if(landmarks==null)landmarks=new Landmarks250(ai.context);
+          landmarks.observe(source.raw(),f,guard);
+        }
         // A failed segmentation may retry local crops. Keep both exact float
         // outputs only in the transient per-anchor row, never in the profile,
         // diagnostics or cloud payload. A successful retry replaces this row.
@@ -332,6 +339,9 @@ final class Device231 implements AutoCloseable {
     var tune=new Tune241(db);
     var media=db.rows("SELECT kind FROM library_works WHERE id=?",id);
     String kind=media.isEmpty()?"":(String)media.get(0).get("kind");
+    String priorSubject="";
+    com.fasterxml.jackson.databind.JsonNode priorFrame=null;
+    var subjects=new HashMap<String,String>();
     db.write("DELETE FROM df_suspect WHERE work=?",id);
     for(var f:v.path("vectors"))if(!AiRules.weak(f.path("track").asText()))for(var h:f.path("decisions")){
       String tag=h.path("tag").asText();
@@ -344,9 +354,13 @@ final class Device231 implements AutoCloseable {
         db.write("INSERT OR IGNORE INTO df_suspect VALUES(?,?,?,?)",id,tag,f.path("item").asText()+":"+f.path("anchor").asText(),h.path("why").asText());
     }
     for(var f:v.path("vectors"))if(!AiRules.weak(f.path("track").asText())){
+      priorSubject=Evidence250.subject(f,priorFrame,priorSubject);
+      priorFrame=f;
+      subjects.put(f.path("item").asText()+":"+f.path("anchor").asText(),priorSubject);
       var eligible=eligible(f,book,tune,kind,blocked);
       long item=f.path("item").asLong(),ms=f.path("ms").asLong();
       String anchor="local:"+item+":"+f.path("anchor").asText();
+      if(!eligible.isEmpty())Evidence250.store(db,id,anchor,f,null,priorSubject);
       for(String tag:AiRules.visible(eligible.keySet())){
         var hit=eligible.get(tag);
         tags.add(tag);
@@ -363,7 +377,11 @@ final class Device231 implements AutoCloseable {
       if(tag.equals("手势舞"))specific.add(point);
       else if(specific.contains(point))continue;
       tags.add(tag);
-      var anchor="seq:local:"+motion.path("item").asLong()+":"+motion.path("startAnchor").asText();
+      String itemKey=motion.path("item").asText()+":";
+      var anchor="seq:local:"+itemKey+motion.path("startAnchor").asText()+":"+tag;
+      String subject=subjects.getOrDefault(itemKey+motion.path("startAnchor").asText(),"");
+      if(!subject.equals(subjects.get(itemKey+motion.path("endAnchor").asText())))subject="";
+      Evidence250.store(db,id,anchor,motion,motion.path("end").asLong(),subject);
       db.write("INSERT INTO ai_hit VALUES(?,?,?,?,0,?,?,?) ON CONFLICT(work,tag,frame) DO UPDATE SET basis=excluded.basis WHERE manual=0",
           id,motion.path("item").asLong(),motion.path("slot").asInt(),motion.path("ms").asLong(),tag,anchor,
           String.format(Locale.ROOT,"%s · %.1f 至 %.1f 秒 · %d 次局部变化 · 余弦 %.3f",

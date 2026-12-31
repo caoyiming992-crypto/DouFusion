@@ -42,7 +42,7 @@ String _summary(RowData r) {
             : k == "any"
             ? "任一 "
             : ""}${_strings(r[k]).join(" · ")}',
-    if (r['same'] == true) '同画面',
+    if (_scope250(r)!='work') _scopes250[_scope250(r)]!,
     if (label(r, 'q').isNotEmpty) label(r, 'q'),
     if (label(r, 'kind').isNotEmpty)
       fineKinds[r['kind']] ?? primaryKinds[r['kind']] ?? '类型',
@@ -963,7 +963,7 @@ class _GroupFilterState extends State<GroupFilter> {
   late bool any = _strings(r['any']).isNotEmpty;
   late int category = widget.category;
   bool negative = false, busy = false, moreWords = false;
-  late bool advanced = exclude.isNotEmpty || r['same'] == true;
+  late bool advanced = exclude.isNotEmpty || _scope250(r)!='work';
   final search = TextEditingController();
   String error = '';
   Timer? debounce;
@@ -1048,8 +1048,8 @@ class _GroupFilterState extends State<GroupFilter> {
             for(final action in ['同时包含','任一符合','排除'])
               prism.Chip(label:action,selected:negative?action=='排除':action==(any?'任一符合':'同时包含'),
                 onPressed:()=>update((){negative=action=='排除';if(!negative)any=action=='任一符合';})),
-            prism.Chip(label:'同一画面',selected:r['same']==true,onPressed:()=>update(()=>r['same']=r['same']!=true)),
           ]),
+          _scopePicker250(r,(v)=>update(()=>_setScope250(r,v))),
           if(error.isNotEmpty)Text(error)
           else if(shown.isEmpty&&preview!=null)_caption240(c,'没有其他可用标签，试试移除上面的条件。')
           else Wrap(spacing:6,runSpacing:6,children:[
@@ -1060,7 +1060,7 @@ class _GroupFilterState extends State<GroupFilter> {
           const SizedBox(height:12),
           _segment(c,store,primaryKinds,label(r,'kind'),(k)=>update(()=>r['kind']=k)),
           if(counted && number(preview!,'count')==0)
-            _caption240(c,r['same']==true?'没有同一画面的共同证据。试试取消同一画面。':
+            _caption240(c,_scope250(r)!='work'?'缺少共同证据。试试同作品，或减少条件。':
               exclude.isNotEmpty?'排除条件只接受已完成且覆盖完整的作品。':'当前组合没有作品，可单独移除条件。'),
           const SizedBox(height:6),
         ])),
@@ -1131,7 +1131,7 @@ class _GroupFilterState extends State<GroupFilter> {
         }
       }
     }
-    if (_summary({...persisted, 'name': '', 'same': false}).isEmpty) {
+    if (_summary({...persisted, 'name': '', 'same': false,'scope250':'work'}).isEmpty) {
       setState(() => error = '至少选择一个标签或筛选条件');
       return;
     }
@@ -1252,7 +1252,7 @@ class _GroupFilterState extends State<GroupFilter> {
           padding: const EdgeInsets.all(16),
           children: [
             _heading(c, '更多条件', action: _jump('完成', () => Navigator.pop(c))),
-            const Text('排除作用于整件作品。日期按设备本地自然日计算，原件缺失含部分缺失。'),
+            const Text('排除条件跟随所选范围。日期按设备本地自然日计算，原件缺失含部分缺失。'),
             _section('媒体类型'),
             Wrap(
               spacing: 4,
@@ -1385,7 +1385,7 @@ class _GroupFilterState extends State<GroupFilter> {
       'all': [],
       'any': [],
       'no': [],
-      'same': false,
+      'same': false,'scope250':'work',
     });
     return LibraryPage(
       children: [
@@ -1432,20 +1432,13 @@ class _GroupFilterState extends State<GroupFilter> {
                 padding: const EdgeInsets.fromLTRB(15, 7, 12, 3),
               ),
               const SizedBox(height: 6),
-              if (advanced || r['same'] == true)
-                _panel(
-                  c,
-                  choice(
-                    '匹配范围',
-                    {false: '同一作品', true: '同一画面'},
-                    r['same'] == true,
-                    (v) => r['same'] = v,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 15,
-                    vertical: 6,
-                  ),
-                ),
+              if (advanced || _scope250(r)!='work') ...[
+                _scopePicker250(r, (scope) {
+                  _setScope250(r, scope);
+                  refresh();
+                }),
+                _caption240(c,_scope250(r)=='work'?'排除词作用于整件作品':'只排除同一证据范围内的匹配。缺少主体或时间依据时不会放宽条件。'),
+              ],
               const SizedBox(height: 6),
               _search(
                 c,
@@ -1613,7 +1606,7 @@ class _GroupFilterState extends State<GroupFilter> {
                 ),
               const SizedBox(height: 5),
               Text(
-                '排除作用于整件作品。同一画面要求有共同的子图或帧证据。',
+                '同画面要求共同的子图或帧证据，排除条件跟随所选范围。',
                 style: prism.AppTextStyle.footnote.of(c),
               ),
             ],
@@ -1774,3 +1767,15 @@ Future<void> _editCreator(BuildContext c, Store store, RowData row) async {
     ),
   );
 }
+
+const _scopes250={'work':'同作品','frame':'同画面','time':'同时段','subject':'同主体'};
+String _scope250(RowData rule)=>_scopes250.containsKey(rule['scope250'])?rule['scope250'] as String:
+    rule['same']==true?'frame':'work';
+void _setScope250(RowData rule,String scope){
+  rule['scope250']=scope;
+  rule['same']=scope=='frame';
+}
+Widget _scopePicker250(RowData rule,ValueChanged<String> select)=>_strip231([
+  for(final entry in _scopes250.entries)prism.Chip(label:entry.value,
+    selected:_scope250(rule)==entry.key,onPressed:()=>select(entry.key)),
+]);

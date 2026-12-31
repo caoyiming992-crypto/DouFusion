@@ -113,6 +113,34 @@ final class AnalysisSchema {
   // Also installed on open for existing schema-19 databases. Only a transition
   // into the readable work view is admission, not editing metadata or moving a file.
   static void ready(SupportSQLiteDatabase db){
+    db.execSQL("""
+        CREATE TABLE IF NOT EXISTS df_anchor250(work INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+          frame TEXT NOT NULL,shot INTEGER NOT NULL,finish INTEGER,subject TEXT NOT NULL,PRIMARY KEY(work,frame))
+        """);
+    db.execSQL("""
+        CREATE TRIGGER IF NOT EXISTS df_unlink250 AFTER DELETE ON ai_hit
+        WHEN NOT EXISTS(SELECT 1 FROM ai_hit WHERE work=OLD.work AND frame=OLD.frame)
+        BEGIN DELETE FROM df_anchor250 WHERE work=OLD.work AND frame=OLD.frame; END
+        """);
+    db.execSQL("CREATE VIEW IF NOT EXISTS df_visible250 AS SELECT h.*,"+
+        com.hhst.dydownloader.library.Evidence250.select());
+    // Room 19 is already deployed. Replace the old triggers together, even when no
+    // Room version change is needed. The marker is committed with the triggers.
+    try(var cursor=db.query("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='df_track_I' AND instr(sql,'excluded.device')>0")){
+      if(!cursor.moveToFirst()){
+        db.beginTransaction();
+        try{
+          track(db);
+          db.execSQL("""
+              UPDATE df_inbox SET device=1 WHERE device=0 AND origin='新下载'
+                AND (SELECT device FROM df_mode)=1
+                AND EXISTS(SELECT 1 FROM ai_state WHERE work=df_inbox.work
+                  AND provider='本机' AND status='素材已变化，请重新复核')
+              """);
+          db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+      }
+    }
     db.execSQL("CREATE TRIGGER IF NOT EXISTS df_ready AFTER UPDATE OF downloadPath ON resources "
         +"WHEN NEW.parentId=0 AND (trim(coalesce(OLD.downloadPath,''))='' OR OLD.downloadPath LIKE 'http://%' OR OLD.downloadPath LIKE 'https://%') "
         +"AND trim(coalesce(NEW.downloadPath,''))<>'' AND NEW.downloadPath NOT LIKE 'http://%' AND NEW.downloadPath NOT LIKE 'https://%' "
@@ -141,15 +169,21 @@ final class AnalysisSchema {
       // the new revision needs its own quote. Never copy an old summary or vector.
       String settled="coalesce(CASE WHEN json_valid(checkpoint) THEN json_extract(checkpoint,'$.paidTracks') END,(SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.paidTracks') END FROM ai_review WHERE work="+key+" AND run=ai_state.generation))";
       if(!op.equals("INSERT"))settled="json_remove("+settled+",'$.'||"+ref+".id||':still','$.'||"+ref+".id||':motion')";
+      // Adding a track changes the features, not the user's work-level decision.
+      // A replaced or removed track may describe different content. Retain the
+      // manual decision but require review before reusing it as a training sample.
+      String votes=op.equals("INSERT")
+          ?"INSERT INTO df_need(work) SELECT "+key+" WHERE EXISTS(SELECT 1 FROM ai_feedback f WHERE f.work="+key+" AND f.learn=1 AND f.vote<>0 AND f.tag NOT IN(SELECT tag FROM df_limited) AND f.id=(SELECT max(id) FROM ai_feedback WHERE work=f.work AND tag=f.tag)) AND NOT EXISTS(SELECT 1 FROM df_training WHERE work="+key+" AND verify=1) ON CONFLICT(work) DO UPDATE SET reason=''; "
+          :"UPDATE ai_feedback SET learn=0 WHERE learn=1 AND work="+key+"; ";
       String carry="CASE WHEN provider<>'本机' AND "+settled+" IS NOT NULL THEN json_object('repair',1,'paidTracks',json("+settled+")) ELSE '' END";
       db.execSQL("CREATE TRIGGER "+trigger+" AFTER "+op+" ON resources WHEN ("+when+") AND "+tracked+" AND EXISTS(SELECT 1 FROM resources WHERE id="+key+") BEGIN "
           +"INSERT INTO df_media VALUES("+key+",1) ON CONFLICT(work) DO UPDATE SET revision=revision+1; "+invalidate
           +"DELETE FROM df_scope WHERE work="+key+"; DELETE FROM df_audit WHERE work="+key+"; "
           +"DELETE FROM df_profile WHERE work="+key+"; DELETE FROM df_prior WHERE work="+key+"; DELETE FROM df_compare WHERE work="+key+"; "
-          +"DELETE FROM df_answer WHERE feedback IN(SELECT id FROM ai_feedback WHERE work="+key+"); UPDATE ai_feedback SET learn=0 WHERE learn=1 AND work="+key+"; UPDATE ai_trial SET labels=NULL,results='{}' WHERE work="+key+"; "
+          +"DELETE FROM df_answer WHERE feedback IN(SELECT id FROM ai_feedback WHERE work="+key+"); "+votes+"UPDATE ai_trial SET labels=NULL,results='{}' WHERE work="+key+"; "
           +"UPDATE ai_state SET status=CASE WHEN status='分析中' THEN '请求结果未知，请核账后手动重试' ELSE '素材已变化，请重新复核' END,checkpoint="+carry+",summary='' WHERE work="+key+" AND status NOT IN ('已取消','已忽略','模型拒绝','手动设置','请求结果未知，请核账后手动重试','旧队列待报价','已结算待复核'); "
           +"DELETE FROM ai_review WHERE work="+key+"; "
-          +"INSERT OR IGNORE INTO df_inbox(work,device,cloud,target,origin) SELECT "+key+",1,'','','补轨' FROM df_mode WHERE device=1 AND EXISTS(SELECT 1 FROM ai_state WHERE work="+key+" AND provider='本机' AND status='素材已变化，请重新复核'); END");
+          +"INSERT INTO df_inbox(work,device,cloud,target,origin) SELECT "+key+",1,'','','补轨' FROM df_mode WHERE device=1 AND EXISTS(SELECT 1 FROM ai_state WHERE work="+key+" AND provider='本机' AND status='素材已变化，请重新复核') ON CONFLICT(work) DO UPDATE SET device=excluded.device; END");
     }
   }
 

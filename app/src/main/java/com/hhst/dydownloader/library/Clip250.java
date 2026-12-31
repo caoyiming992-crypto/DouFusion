@@ -69,6 +69,21 @@ final class Clip250 {
       ex.seekTo(us,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
       long start=ex.getSampleTime();
       if(start<0||start>=end||(ex.getSampleFlags()&MediaExtractor.SAMPLE_FLAG_SYNC)==0)throw new IOException("无可用关键帧");
+      // Extractor returns decode order. A later B picture may still need a
+      // reference with PTS beyond the requested boundary. Keep only through
+      // the last in-range picture in decode order, including its dependencies.
+      int seen=0,last=0;
+      while(ex.getSampleTrackIndex()==video){
+        if((seen&31)==0)guard.check();
+        long pts=ex.getSampleTime();
+        if(pts>=end&&(ex.getSampleFlags()&MediaExtractor.SAMPLE_FLAG_SYNC)!=0)break;
+        seen++;
+        if(pts>=start&&pts<end)last=seen;
+        if(!ex.advance())break;
+      }
+      if(last==0)throw new IOException("片段没有可用画面");
+      ex.seekTo(us,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+      if(ex.getSampleTime()!=start)throw new IOException("关键帧定位已变化");
       int v=mux.addTrack(ex.getTrackFormat(video));
       int a=-1;
       if(audio>=0){a=mux.addTrack(ex.getTrackFormat(audio));ex.selectTrack(audio);}
@@ -76,19 +91,24 @@ final class Clip250 {
       mux.start();
       var info=new MediaCodec.BufferInfo();
       var buffer=ByteBuffer.allocateDirect(256*1024);
-      int count=0;
+      int count=0,index=0;
       while(ex.getSampleTrackIndex()>=0){
         long pts=ex.getSampleTime();
-        if(pts>=end)break;
+        boolean isVideo=ex.getSampleTrackIndex()==video;
+        boolean keep=isVideo?++index<=last:pts<end;
+        if(!keep){
+          ex.unselectTrack(ex.getSampleTrackIndex());
+          if(isVideo&&a<0)break;
+          continue;
+        }
         if(pts>=start){
-          if((count&15)==0)guard.check();
+          guard.check();
           long n=ex.getSampleSize();
           if(n<=0||n>16*1024*1024)throw new IOException("片段数据异常");
           if(n>buffer.capacity())buffer=ByteBuffer.allocateDirect((int)n);
           buffer.clear();
           int got=ex.readSampleData(buffer,0);
           if(got!=n)throw new IOException("读取不完整");
-          boolean isVideo=ex.getSampleTrackIndex()==video;
           if(isVideo)count++;
           info.set(0,got,pts-start,(ex.getSampleFlags()&MediaExtractor.SAMPLE_FLAG_SYNC)!=0?MediaCodec.BUFFER_FLAG_KEY_FRAME:0);
           mux.writeSampleData(isVideo?v:a,buffer,info);

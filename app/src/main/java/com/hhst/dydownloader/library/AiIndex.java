@@ -125,7 +125,7 @@ final class AiIndex {
     var all=terms(call.argument("all"),aliases);
     var any=terms(call.argument("any"),aliases);
     var no=terms(call.argument("no"),aliases);
-    boolean same=Boolean.TRUE.equals(call.argument("same"));
+    String scope=Evidence250.scope(call);
     var sql=new StringBuilder();
     String q=Objects.toString(call.argument("q"),"").trim();
     String alias=AiRules.canonical(q,aliases);
@@ -182,6 +182,10 @@ final class AiIndex {
     }
     if(call.argument("rule") instanceof Map<?,?> rule&&!rule.isEmpty())
       sql.append(" AND (").append(where(new MethodCall("works",rule),aliases,args)).append(")");
+    if(!scope.equals("work")&&(!all.isEmpty()||!any.isEmpty())){
+      sql.append(" AND EXISTS(SELECT 1").append(Evidence250.groups(scope,"a.work=w.id",all,any,no,args)).append(")");
+      return sql.toString();
+    }
     if(!no.isEmpty()){
       sql.append(" AND ").append(DONE).append(" AND NOT ").append(PARTIAL);
       sql.append(" AND NOT EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=w.id AND ").append(ACTIVE)
@@ -189,11 +193,10 @@ final class AiIndex {
     }
     if(!all.isEmpty()||!any.isEmpty()){
       sql.append(" AND EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=w.id AND ").append(ACTIVE);
-      if(same)sql.append(" AND h.manual=0 AND ").append(ANCHORED);
       if(all.size()<=1&&(any.isEmpty()||all.isEmpty())){
         sql.append(" AND (").append(condition(all.isEmpty()?any:all,args)).append(")");
       }else{
-        sql.append(same?" GROUP BY h.item,"+POINT+",h.atMs":" GROUP BY h.work").append(" HAVING 1");
+        sql.append(" GROUP BY h.work").append(" HAVING 1");
         for(String id:all)sql.append(" AND max(").append(condition(List.of(id),args)).append(")=1");
         if(!any.isEmpty())sql.append(" AND max(").append(condition(any,args)).append(")=1");
       }
@@ -219,9 +222,13 @@ final class AiIndex {
     if(call.argument("rule") instanceof Map<?,?> rule)attach(page,new MethodCall("works",rule),aliases);
     var all=terms(call.argument("all"),aliases);
     var any=terms(call.argument("any"),aliases);
-    boolean same=Boolean.TRUE.equals(call.argument("same"));
+    String scope=Evidence250.scope(call);
     String q=Objects.toString(call.argument("q"),"").trim();
     if(all.isEmpty()&&any.isEmpty()&&q.isEmpty())return;
+    if(!scope.equals("work")&&(!all.isEmpty()||!any.isEmpty())){
+      Evidence250.attach(this,page,scope,all,any,terms(call.argument("no"),aliases));
+      return;
+    }
     var names=terms(call.argument("_display"),aliases);
     String term=aliases.path(q).asText(q).toLowerCase(Locale.ROOT);
     var ids=page.stream().map(w->w.get("id")).toArray();
@@ -229,7 +236,6 @@ final class AiIndex {
     for(var hit:rows("SELECT h.work,h.frame,h.item,h.slot,h.atMs,h.tag,"+POINT+" point FROM ai_hit h WHERE h.work IN ("+marks(ids.length)+") AND h.manual=0 AND "+ACTIVE+" ORDER BY slot,atMs",ids)){
       String frame=(String)hit.get("frame");
       if(frame.isBlank()||frame.equals("*")||frame.startsWith("work:")||((long)hit.get("item"))<=0)continue;
-      if(same&&(frame.startsWith("seq:")||Set.of("反差","变装","妆前妆后").contains(hit.get("tag"))))continue;
       frames.computeIfAbsent((Long)hit.get("work"),k->new LinkedHashMap<>())
           .computeIfAbsent(hit.get("item")+":"+hit.get("atMs")+":"+hit.remove("point"),k->new ArrayList<>()).add(hit);
     }
@@ -239,7 +245,6 @@ final class AiIndex {
       for(var hits:byFrame.values()){
         var tags=new HashSet<Object>();
         for(var h:hits){tags.add(h.get("tag"));String parent=AiRules.PARENT.get(h.get("tag"));if(parent!=null)tags.add(parent);}
-        if(same&&(!tags.containsAll(all)||(!any.isEmpty()&&Collections.disjoint(tags,any))))continue;
         for(var hit:hits){
           String tag=hit.get("tag").toString();
           if(all.contains(tag)||any.contains(tag)||all.contains(AiRules.PARENT.getOrDefault(tag,""))||any.contains(AiRules.PARENT.getOrDefault(tag,""))||names.contains(tag)||names.contains(AiRules.PARENT.getOrDefault(tag,""))||(!term.isEmpty()&&tag.toLowerCase(Locale.ROOT).contains(term))){

@@ -170,7 +170,7 @@ void main() {
       await tap(t, '眼镜娘');
       await tap(t, '对镜拍');
       await tap(t, '高级 · 排除与同画面');
-      await tap(t, '同一画面');
+      await tap(t, '同画面');
       await tap(t, '＋');
       await tap(t, '对镜拍');
       expect(find.textContaining('冲突'), findsOneWidget);
@@ -184,6 +184,7 @@ void main() {
       expect(filter['all'], ['眼镜', '对镜拍']);
       expect(filter['no'], ['直播带货']);
       expect(filter['same'], true);
+      expect(filter['scope250'], 'frame');
       await tap(t, '保存为分组');
       await t.enterText(find.byType(EditableText).last, '双条件');
       await tap(t, '确定');

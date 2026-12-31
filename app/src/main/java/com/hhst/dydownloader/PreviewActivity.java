@@ -324,7 +324,7 @@ public class PreviewActivity extends AppCompatActivity {
               videoPrepared = true;
               previewPlayer = mp;
               initialSeek = false;
-              mp.setLooping(repeatVideo&&!getIntent().getBooleanExtra("training",false));
+              mp.setLooping(repeatVideo&&!clipLoop()&&!getIntent().getBooleanExtra("training",false));
               if (previewSpeed != 1f) applyPreviewSpeed();
 
               mp.setOnBufferingUpdateListener(
@@ -361,6 +361,12 @@ public class PreviewActivity extends AppCompatActivity {
             });
         videoView.setVideoURI(resolveUri(source));
         videoView.setOnCompletionListener(mp -> {
+          if(clipLoop()&&!isFinishing()&&!isDestroyed()){
+            lastPlaybackPosition=getIntent().getIntExtra("clipStart",0);
+            videoView.seekTo(lastPlaybackPosition);
+            if(hasWindowFocus()&&resumePlaybackOnResume)videoView.start();
+            return;
+          }
           if(getIntent().getBooleanExtra("training",false)){setResult(RESULT_OK,new Intent().putExtra("trainingNext",true));finish();return;}
           lastPlaybackPosition = 0;
           resumePlaybackOnResume = false;
@@ -1059,6 +1065,10 @@ public class PreviewActivity extends AppCompatActivity {
     progressBar.setSecondaryProgress(Math.max(0, Math.min(videoDuration, bufferedPosition)));
   }
 
+  private boolean clipLoop(){
+    return getIntent().getIntExtra("clipEnd",0)>getIntent().getIntExtra("clipStart",0);
+  }
+
   private String formatTime(int millis) {
     int totalSeconds = Math.max(0, millis / 1000);
     int minutes = totalSeconds / 60;
@@ -1129,7 +1139,7 @@ public class PreviewActivity extends AppCompatActivity {
           } else {
             repeatVideo = !repeatVideo;
             previewPrefs().edit().putBoolean("repeat", repeatVideo).apply();
-            if (previewPlayer != null && videoPrepared) previewPlayer.setLooping(repeatVideo);
+            if (previewPlayer != null && videoPrepared) previewPlayer.setLooping(repeatVideo&&!clipLoop()&&!getIntent().getBooleanExtra("training",false));
           }
         }).setNegativeButton(android.R.string.cancel, null).show();
   }
