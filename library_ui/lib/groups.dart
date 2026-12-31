@@ -1252,7 +1252,7 @@ class _GroupFilterState extends State<GroupFilter> {
           padding: const EdgeInsets.all(16),
           children: [
             _heading(c, '更多条件', action: _jump('完成', () => Navigator.pop(c))),
-            const Text('排除作用于整件作品。日期按设备本地自然日计算，原件缺失含部分缺失。'),
+            const Text('排除条件跟随所选范围。日期按设备本地自然日计算，原件缺失含部分缺失。'),
             _section('媒体类型'),
             Wrap(
               spacing: 4,
@@ -1432,8 +1432,13 @@ class _GroupFilterState extends State<GroupFilter> {
                 padding: const EdgeInsets.fromLTRB(15, 7, 12, 3),
               ),
               const SizedBox(height: 6),
-              if (advanced || _scope250(r)!='work')
+              if (advanced || _scope250(r)!='work') ...[
+                _scopePicker250(r, (scope) {
+                  _setScope250(r, scope);
+                  refresh();
+                }),
                 _caption240(c,_scope250(r)=='work'?'排除词作用于整件作品':'只排除同一证据范围内的匹配。缺少主体或时间依据时不会放宽条件。'),
+              ],
               const SizedBox(height: 6),
               _search(
                 c,
@@ -1601,7 +1606,7 @@ class _GroupFilterState extends State<GroupFilter> {
                 ),
               const SizedBox(height: 5),
               Text(
-                '排除作用于整件作品。同一画面要求有共同的子图或帧证据。',
+                '同画面要求共同的子图或帧证据，排除条件跟随所选范围。',
                 style: prism.AppTextStyle.footnote.of(c),
               ),
             ],
