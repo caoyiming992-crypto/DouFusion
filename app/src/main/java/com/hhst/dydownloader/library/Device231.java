@@ -42,6 +42,10 @@ final class Device231 implements AutoCloseable {
         if(ai.shared.getBoolean("devicePause",false)||!claim.owns())throw new AiLibrary.Halt("已暂停");
       });
     }catch(AiLibrary.Halt pause){
+      if("新作优先".equals(pause.getMessage())){
+        claim.release("待分析","已保存断点，先分析新作");
+        return true;
+      }
       if("已暂停".equals(pause.getMessage())){
         claim.release("待分析","在画面边界让行");
         throw pause;
@@ -54,7 +58,11 @@ final class Device231 implements AutoCloseable {
       claim.release(status,"检查媒体、模型或存储后重试本项 · "+e.getClass().getSimpleName());
     }catch(android.database.sqlite.SQLiteException e){
       claim.release("数据库写入失败","检查存储后重试本项 · "+e.getClass().getSimpleName());
-    }finally{lane=null;}
+    }finally{
+      var shown=first;
+      if(shown!=null&&shown.owner==claim){first=null;AnalysisJob.changed();}
+      lane=null;
+    }
     return true;
   }
   String encode(long id,AiFrames.Guard guard)throws IOException{
@@ -73,6 +81,51 @@ final class Device231 implements AutoCloseable {
       for(var h:saved.path("decisions"))if(h.has("layer")&&h.path("corrected").asBoolean())return false;
     return true;
   }
+  private record Prepared(ObjectNode frame,float[] vector,GarmentVision scene){}
+  private Prepared infer(long item,long ms,String track,FramePair.Source source,ObjectNode saved,AiFrames.Guard guard)throws IOException{
+    String anchor=source.anchor();
+    float[] v;
+    ObjectNode f;
+    if(encoder==null){
+      encoder=new Encoder231(ai.context);
+      guard.check();
+    }
+    if(lane!=null)lane.point("本机推理","infer",now());
+    f=json.createObjectNode().put("item",item).put("ms",ms).put("track",track).put("anchor",anchor);
+    GarmentVision scene;
+    if(saved!=null&&saved.has("checkpoint")){
+      var buffer=java.nio.ByteBuffer.wrap(saved.get("checkpoint").binaryValue()).asFloatBuffer();
+      v=new float[Encoder231.N];buffer.get(v);
+      scene=new GarmentVision(encoder,v);
+      scene.whole=new float[512];buffer.get(scene.whole);
+      f.put("wholeReused",true);
+      f.set("color",saved.get("color"));
+    }else{
+      long decodeStart=android.os.SystemClock.elapsedRealtimeNanos();
+      var image=source.generalInput();
+      try{
+        // A save can arrive during JPEG preparation. Yield before the
+        // non-interruptible model call, including when the session is hot.
+        if(db.busy())guard.check();
+        v=encoder.embed(image,guard);
+      }finally{image.recycle();}
+      if(db.busy())guard.check();
+      f.put("beginNs",encoder.inferStartNs).put("endNs",encoder.inferEndNs).put("inputNs",encoder.inferStartNs-decodeStart);
+      scene=new GarmentVision(encoder,v);
+      f.set("color",source.palette()==null?Local23.palette(source.raw()):source.palette());
+    }
+    if(scene.relevant())scene.examine(encoder,source.raw(),guard);
+    scene.explain(f);
+    scene.decide(f,scene.fields,true);
+    f.put("decisionsVersion",DECISIONS);
+    return new Prepared(f,v,scene);
+  }
+  private void show(ObjectNode frame){
+    if(lane!=null&&first==null&&!AiRules.weak(frame.path("track").asText())&&!frame.path("matches").isEmpty()&&!frame.path("localRetry").asBoolean()){
+      first=new First(lane,frame.deepCopy());
+      AnalysisJob.changed();
+    }
+  }
   record Inspection(ObjectNode data,String reason,long stamp){}
   Inspection collect(long id,AiFrames.Guard guard,boolean commit)throws IOException{
     return collect(id,guard,commit,false);
@@ -82,11 +135,29 @@ final class Device231 implements AutoCloseable {
     if(db.value("SELECT count(*) FROM library_works w WHERE w.id=? AND "+SAFE,id)==0)throw new AiLibrary.Halt("已隔离");
     var data=json.createObjectNode();float[] pooled=new float[Encoder231.N];
     var gaps=new LinkedHashMap<String,String>();
+    boolean historical=lane!=null&&db.value("SELECT history FROM ai_state WHERE work=? AND provider='本机'",id)!=0;
     float[][] previous={null};
     String precision=lane==null?ai.precision():lane.precision();
-    String scope=FramePair.collect(ai,id,precision,true,commit,guard,(row,slot,ms,track,source)->{
+    Prepared[] early=new Prepared[1];
+    // One detached frame, local lane only. Never change the picker or publish
+    // motion until the ordered window is available. Reuse requires exact pixels.
+    AiFrames.Guard decoder=lane==null||historical?guard:new AdaptiveFrames.Early(){
+      public void check()throws IOException{guard.check();}
+      public void inspect(long item,long ms,android.graphics.Bitmap bitmap)throws IOException{
+        if(first!=null||early[0]!=null)return;
+        check();
+        String key=new FramePair.Identity().of("frame",ms,bitmap);
+        if(db.value("SELECT 1 FROM df_local_resume WHERE work=? AND item=? AND anchor=? AND model=?",id,item,key,GarmentVision.PIPELINE)!=0)return;
+        lane.point("解码完成","decoded",now());
+        var source=new FramePair.Source(key,bitmap,null,null,null);
+        early[0]=infer(item,ms,"frame",source,null,guard);
+        check();
+        show(early[0].frame);
+      }
+    };
+    String scope=FramePair.collect(ai,id,precision,true,commit,decoder,(row,slot,ms,track,source)->{
       guard.check();
-      if(lane!=null&&!data.has("vectors"))lane.point("解码完成","decoded",now());
+      if(lane!=null&&early[0]==null&&!data.has("vectors"))lane.point("解码完成","decoded",now());
       String anchor=source.anchor();
       var cached=db.rows("SELECT features,embedding FROM df_local_resume WHERE work=? AND item=? AND anchor=? AND model=?",id,row.id,anchor,GarmentVision.PIPELINE);
       ObjectNode f;
@@ -98,38 +169,14 @@ final class Device231 implements AutoCloseable {
         f.put("reuse",true);
         f.remove(List.of("beginNs","endNs","inputNs","fullNs","segmentNs","partsNs"));
       }else{
-        if(encoder==null){
-          encoder=new Encoder231(ai.context);
-          guard.check();
-        }
-        if(lane!=null)lane.point("本机推理","infer",now());
-        f=json.createObjectNode().put("item",row.id).put("ms",ms).put("track",track).put("anchor",anchor);
-        GarmentVision scene;
-        if(saved!=null&&saved.has("checkpoint")){
-          var buffer=java.nio.ByteBuffer.wrap(saved.get("checkpoint").binaryValue()).asFloatBuffer();
-          v=new float[Encoder231.N];buffer.get(v);
-          scene=new GarmentVision(encoder,v);
-          scene.whole=new float[512];buffer.get(scene.whole);
-          f.put("wholeReused",true);
-          f.set("color",saved.get("color"));
-        }else{
-          long decodeStart=android.os.SystemClock.elapsedRealtimeNanos();
-          var image=source.generalInput();
-          try{
-            // A save can arrive during JPEG preparation. Yield before the
-            // non-interruptible model call, including when the session is hot.
-            if(db.busy())guard.check();
-            v=encoder.embed(image,guard);
-          }finally{image.recycle();}
-          if(db.busy())guard.check();
-          f.put("beginNs",encoder.inferStartNs).put("endNs",encoder.inferEndNs).put("inputNs",encoder.inferStartNs-decodeStart);
-          scene=new GarmentVision(encoder,v);
-          f.set("color",source.palette()==null?Local23.palette(source.raw()):source.palette());
-        }
-        if(scene.relevant())scene.examine(encoder,source.raw(),guard);
-        scene.explain(f);
-        scene.decide(f,scene.fields,true);
-        f.put("decisionsVersion",DECISIONS);
+        var prepared=early[0];
+        if(prepared!=null&&prepared.frame.path("item").asLong()==row.id&&anchor.equals(prepared.frame.path("anchor").asText())){
+          early[0]=null;
+          prepared.frame.put("earlyReused",true);
+        }else prepared=infer(row.id,ms,track,source,saved,guard);
+        var scene=prepared.scene;
+        f=prepared.frame;
+        v=prepared.vector;
         // A failed segmentation may retry local crops. Keep both exact float
         // outputs only in the transient per-anchor row, never in the profile,
         // diagnostics or cloud payload. A successful retry replaces this row.
@@ -164,6 +211,11 @@ final class Device231 implements AutoCloseable {
       if(f.path("localRetry").asBoolean())gaps.put(slot+"#region","第"+(slot+1)+"项分割失败，可重试局部");
       if(track.equals("preview"))data.put("preview",true);
       data.withArray("vectors").add(f.put("slot",slot));
+      show(f);
+      // A durable, newly computed anchor is the yield boundary. Replayed anchors
+      // must not starve long histories under a steady stream of foreground saves.
+      if(historical&&!f.path("reuse").asBoolean()&&db.value("SELECT 1 FROM ai_state WHERE provider='本机' AND history=0 AND status='待分析' LIMIT 1")!=0)
+        throw new AiLibrary.Halt("新作优先");
     },Set.of(),gaps);
     guard.check();
     boolean partial=!gaps.isEmpty()||data.has("preview")||scope.contains("未覆盖");
@@ -218,6 +270,32 @@ final class Device231 implements AutoCloseable {
     });
     if(lane.owns())lane.release("素材已变化，请重新复核","旧代次未提交");
   }
+  private static Map<String,com.fasterxml.jackson.databind.JsonNode> eligible(
+      com.fasterxml.jackson.databind.JsonNode f,AiRules book,Tune241 tune,String kind,Set<String> blocked){
+      var eligible=new LinkedHashMap<String,com.fasterxml.jackson.databind.JsonNode>();
+      for(var hit:f.path("matches")){
+        String tag=hit.path("tag").asText();var rule=book.rules.path(tag);
+        if(!book.disabled.contains(tag)&&rule.path("mode").asText().equals("visual")&&rule.path("minEvidence").asInt()<=1
+            &&!blocked.contains(tag)&&tune.rank(hit,true,kind)==2)eligible.put(tag,hit);
+      }
+      return eligible;
+  }
+  // Never make provisional labels part of the catalogue, training set or a cloud request.
+  // A live lease binds the immutable preview to the current work, generation and media.
+  private record First(Run240 owner,ObjectNode frame){}
+  private static volatile First first;
+  static Set<String> preview(AiLibrary ai,long id)throws IOException{
+    var current=first;
+    if(current==null||current.owner.work!=id||LibraryLock.blocked(ai.context))return Set.of();
+    var db=ai.index;
+    var result=db.rows("SELECT w.kind FROM library_works w JOIN ai_state s ON s.work=w.id JOIN df_run r USING(work,generation,provider) WHERE w.id=? AND s.provider='本机' AND s.generation=? AND s.status='提取中' AND r.lease=? AND r.revision=coalesce((SELECT revision FROM df_media WHERE work=w.id),0) AND "+SAFE,id,current.owner.gen,current.owner.token);
+    if(result.isEmpty())return Set.of();
+    var blocked=new HashSet<String>();
+    for(var r:db.rows("SELECT tag FROM ai_hit WHERE work=? UNION SELECT tag FROM df_limited",id))
+      blocked.add((String)r.get("tag"));
+    var hits=eligible(current.frame,ai.book(),new Tune241(db),(String)result.get(0).get("kind"),blocked);
+    return current==first?AiRules.visible(hits.keySet()):Set.of();
+  }
   Set<String> facts(long id,com.fasterxml.jackson.databind.JsonNode v,AiRules book,boolean supplement){
     return facts(id,v,book,supplement,!supplement);
   }
@@ -241,12 +319,7 @@ final class Device231 implements AutoCloseable {
         db.write("INSERT OR IGNORE INTO df_suspect VALUES(?,?,?,?)",id,tag,f.path("item").asText()+":"+f.path("anchor").asText(),h.path("why").asText());
     }
     for(var f:v.path("vectors"))if(!AiRules.weak(f.path("track").asText())){
-      var eligible=new LinkedHashMap<String,com.fasterxml.jackson.databind.JsonNode>();
-      for(var hit:f.path("matches")){
-        String tag=hit.path("tag").asText();var rule=book.rules.path(tag);
-        if(!book.disabled.contains(tag)&&rule.path("mode").asText().equals("visual")&&rule.path("minEvidence").asInt()<=1
-            &&!blocked.contains(tag)&&tune.rank(hit,true,kind)==2)eligible.put(tag,hit);
-      }
+      var eligible=eligible(f,book,tune,kind,blocked);
       long item=f.path("item").asLong(),ms=f.path("ms").asLong();
       String anchor="local:"+item+":"+f.path("anchor").asText();
       for(String tag:AiRules.visible(eligible.keySet())){

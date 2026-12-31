@@ -161,6 +161,7 @@ class _RegionState241 extends State<RegionPage241>{
     return seek(item:number(source,'item'),track:ms<0?'still':'frame',us:ms*1000);
   }
   @override void dispose(){
+    if(ticket.isNotEmpty)unawaited(Store.call('cancelClip',{'token':ticket}).then((_){}));
     photo?.evict();
     super.dispose();
   }
@@ -227,6 +228,24 @@ class _RegionState241 extends State<RegionPage241>{
     store.changes.value={'learning','ai_hit'};
     setState(()=>message=note);
   }
+  String ticket='';
+  RowData selection(){
+    final b=box;
+    return {...frame,if(b!=null)'rect':[b.left,b.top,b.right,b.bottom],if(duration>0)'endUs':current+duration};
+  }
+  Future<void> export(bool movie)async{
+    if(busy||loading)return;
+    if(movie&&duration==0){setState(()=>issue='先选择片段长度');return;}
+    if(!await _confirmCopy(context,store,movie?'另存视频到系统相册？':'另存画面到系统相册？',
+       movie?'从前一个关键帧开始复制，保留可用音轨。片段开头可能提前。':'按当前预览分辨率保存 PNG。相册副本不会受应用锁保护。','另存')||!mounted||busy)return;
+    ticket='clip-${DateTime.now().microsecondsSinceEpoch}';
+    setState((){busy=true;issue=message='';});
+    try{
+      final saved=_map(await Store.call('save250',{'box':selection(),'movie':movie,'token':ticket}));
+      message=movie?'已另存 · 从 ${time(number(saved,"startUs"))} 开始':'已另存当前画面';
+    }on PlatformException catch(e){issue=e.message??'无法另存，请检查原件与可用空间';}
+    finally{ticket='';if(mounted)setState(()=>busy=false);}
+  }
   void clear()=>setState((){revision++;edit={};box=null;duration=0;person=false;message='';});
   Future<void> save()async{
     if(busy||loading)return;
@@ -281,6 +300,20 @@ class _RegionState241 extends State<RegionPage241>{
       else ...[
         timeline(c),
         _strip231([
+          _jump('另存画面',()=>export(false)),
+          if(motion)...[
+            _jump('从头播放',()=>_playHit(c,store,{'item':frame['item'],'atMs':0})),
+            if(duration>0)_jump('循环片段',()=>Store.call('preview',{'id':frame['item'],'seekMs':current~/1000,'loopEndMs':(current+duration)~/1000})),
+            _jump('另存片段',()=>export(true)),
+          ],
+        ]),
+        _caption240(c,'框选后找相似 · 不参与学习'),
+        _strip231([for(final name in ['上装','下装','鞋','全图',if(motion)'动作'])
+          _jump(name=='全图'?'整体穿搭':name,(){
+            if(box==null||box!.isEmpty){setState(()=>issue='请先在上方画面拖出选框');return;}
+            find250(c,store,box:selection(),focus:name);
+          })]),
+        _strip231([
           if(edit.isEmpty)...[
             _jump(tags.isEmpty?'选择标签':'已选 ${tags.length} 项',select),
             for(final (value,name) in [(false,'这里符合'),(true,'这个区域不是')])
@@ -315,7 +348,7 @@ class _RegionState241 extends State<RegionPage241>{
         BoxCanvas241(key:ValueKey(revision),size:Size(number(frame,'width').toDouble(),number(frame,'height').toDouble()),
           initial:box,onChange:(v)=>box=v,child:Image(image:image,fit:BoxFit.fill,filterQuality:FilterQuality.medium)));
     return LibraryPage(children:[
-      _Top('框选教学',back:true,actions:[_jump('记录',history),
+      _Top('框选教学',back:true,actions:[if(ticket.isNotEmpty)_jump('取消另存',()=>Store.call('cancelClip',{'token':ticket})) else _jump('记录',history),
         prism.TextButton(onPressed:()=>save(),child:Text(busy?'保存中':'保存'))]),
       Expanded(child:AbsorbPointer(absorbing:busy||loading,child:Flex(direction:side?Axis.horizontal:Axis.vertical,children:[
         Expanded(flex:side?6:5,child:SizedBox.expand(child:canvas)),

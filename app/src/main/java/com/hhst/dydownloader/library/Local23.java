@@ -110,8 +110,8 @@ final class Local23 {
       AND NOT EXISTS(SELECT 1 FROM df_answer a JOIN ai_feedback v ON v.id=a.feedback WHERE v.work=f.work)
       AND NOT EXISTS(SELECT 1 FROM ai_trial t WHERE t.work=f.work AND t.split='保留')
       AND NOT EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=p.work AND h.tag='限制展示' AND h.manual=1)
-      ORDER BY f.id DESC""";
-  static final String VOTES="SELECT "+VisualIndex.FIELDS+",f.vote,f.tag"+VOTE_FROM;
+      """;
+  static final String VOTES="SELECT "+VisualIndex.FIELDS+",f.vote,f.tag"+VOTE_FROM+" ORDER BY f.id DESC";
   // Only compare embeddings in their own space. Below the old strong-neighbour
   // radius we require three independent views to agree. A tight cluster of near
   // identical views must stay tight (no generic weakening of the old cutoff).

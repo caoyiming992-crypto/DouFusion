@@ -56,6 +56,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
   private final ExecutorService copies = idleExecutor(1);
   private volatile SmartGroups.Availability availability = new SmartGroups.Availability();
   private volatile int previewSerial;
+  private volatile String cancelClip="";
   @Override protected void onResume(){
     availability = new SmartGroups.Availability();
     super.onResume();
@@ -348,7 +349,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
         var selected = call.method.equals("saveWorkLink") ? linkedWork : null;
         var executor = switch (call.method) {
           case "thumb","aiFrame","avatar" -> thumbnails;
-          case "boxFrame","tune241","study241","duel23","blind","quote23","similar23","matches240","recalc23","train23" -> links;
+          case "miss250","region250","save250","boxFrame","tune241","study241","duel23","blind","quote23","similar23","matches240","recalc23","train23" -> links;
           case "aiAction" -> Set.of("box241","compare","models","test").contains(str(call,"action"))?links:queries;
           case "retainOriginals", "clearOriginals" -> copies;
           default -> queries;
@@ -512,6 +513,23 @@ public final class MediaLibraryActivity extends FlutterActivity {
       case "proposals241" -> {return new Study241(new AiLibrary(this)).proposals(offset(call));}
       case "dryScope" -> {return new Trial241(new AiLibrary(this)).scope(call);}
       case "dry241" -> {return new Trial241(new AiLibrary(this)).page(call);}
+      case "region250" -> {return new Find250(new AiLibrary(this)).region(call);}
+      case "perf250" -> {
+        return new AiLibrary(this).index.rows("""
+          SELECT ended-started elapsed,frames,attempt FROM df_run
+          WHERE provider='本机' AND status IN ('完成','部分完成')
+            AND started>0 AND ended>=started AND frames>0
+          ORDER BY changed DESC LIMIT 100
+          """);
+      }
+      case "miss250" -> {return new Find250(new AiLibrary(this)).misses(str(call,"tag"));}
+      case "save250" -> {
+        String token=str(call,"token");
+        return Clip250.save(new AiLibrary(this),call.argument("box"),Boolean.TRUE.equals(call.argument("movie")),()->{
+          if(!libraryVisible||token.equals(cancelClip))throw new AiLibrary.Halt("已取消另存");
+        });
+      }
+      case "cancelClip" -> {cancelClip=str(call,"token");return true;}
       case "boxFrame" -> {return new Region241(new AiLibrary(this)).frame(call);}
       case "boxes241" -> {return new Boxes241(new AiLibrary(this)).list(id);}
       case "tune241" -> {return Tune241.status(new AiLibrary(this),str(call,"tag"),str(call,"mode"));}
@@ -584,7 +602,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
             ON i.work=s.work AND i.provider=s.provider AND i.task=s.generation
             WHERE i.work=? AND s.status NOT IN ('已取消','已忽略','完成','待分析','提取中','分析中','手动设置')
             ORDER BY selected DESC,i.stamp DESC
-            """,AiLibrary.current(this),id),"visible",new ArrayList<>(AiRules.visible(tags)),"lanes",state,"source",ai.value("SELECT source FROM df_scope WHERE work=? AND (active=1 OR source=-1)",id),"state",state.isEmpty()?Map.of():state.get(0),"hits",hits,"review",new AiReview(new AiLibrary(this)).detail(id),
+            """,AiLibrary.current(this),id),"visible",new ArrayList<>(AiRules.visible(tags)),"lanes",state,"source",ai.value("SELECT source FROM df_scope WHERE work=? AND (active=1 OR source=-1)",id),"state",state.isEmpty()?Map.of():state.get(0),"hits",hits,"first",new ArrayList<>(Device231.preview(new AiLibrary(this),id)),"review",new AiReview(new AiLibrary(this)).detail(id),
             "calls",ai.rows("SELECT provider,model,stamp,input+output tokens,amount,pending FROM ai_usage WHERE work=? ORDER BY stamp DESC LIMIT 12",id));
       }
       case "aiFrame" -> {
@@ -760,7 +778,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
               return row.toResourceItem();
             }).toList();
         boolean paused=Boolean.TRUE.equals(call.argument("paused")),training=Boolean.TRUE.equals(call.argument("training"));
-        onUi(() -> PreviewActivity.launch(this, item, siblings,call.hasArgument("seekMs")?(int)number(call,"seekMs"):-2,work.parentId>0?work.parentId:work.id,paused,training));
+        onUi(() -> PreviewActivity.launch(this, item, siblings,call.hasArgument("seekMs")?(int)number(call,"seekMs"):-2,work.parentId>0?work.parentId:work.id,paused,training,(int)number(call,"loopEndMs")));
         return true;
       }
       case "share" -> {

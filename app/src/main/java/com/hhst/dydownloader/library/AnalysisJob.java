@@ -26,6 +26,9 @@ public final class AnalysisJob extends JobService {
     return new ThreadPoolExecutor(0,1,8,TimeUnit.SECONDS,new LinkedBlockingQueue<>(),background(name));
   }
   private static final ThreadPoolExecutor worker=serial("df-cloud"),local=serial("df-vision");
+  // Single detached endpoint. Only the local lane submits, and joins before
+  // any further model call. The thread expires with the other worker pools.
+  static final Executor firstFrame=serial("df-first");
   private static final ScheduledThreadPoolExecutor intake=new ScheduledThreadPoolExecutor(1,background("df-discovery"));
   static {
     intake.setKeepAliveTime(16,TimeUnit.SECONDS);
@@ -184,10 +187,11 @@ public final class AnalysisJob extends JobService {
         boolean cold=delay==0&&this==device&&pending==null&&!com.hhst.dydownloader.manager.DownloadQueue.hasCommittedInProcess()
             && SystemClock.uptimeMillis()-android.os.Process.getStartUptimeMillis()<2000;
         if(cold)job.setMinimumLatency(300);
-        // A persisted CPU-only job without a deadline can sit READY in the OS batch
-        // long after the downloading process exits. Preserve the 15 min execution
-        // window and still recheck power, lock, thermal and downloads in process().
-        job.setOverrideDeadline(delay+TimeUnit.MINUTES.toMillis(15));
+        // A cold, user-initiated save can otherwise spend tens of seconds in
+        // the CPU-only batch. Do not accelerate history, retries or lessons.
+        // A deadline is not permission to bypass pressure() in process().
+        boolean fresh=this==device&&delay==0&&db.value("SELECT 1 FROM ai_state WHERE provider='本机' AND history=0 AND status='待分析' LIMIT 1")!=0;
+        job.setOverrideDeadline(delay+(fresh?5000:TimeUnit.MINUTES.toMillis(15)));
         var info=job.build();
         if(scheduler.schedule(info)!=JobScheduler.RESULT_SUCCESS)
           Run240.mark(db,name,"被拒","系统拒绝调度，请恢复调度",0);

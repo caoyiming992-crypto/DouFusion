@@ -850,6 +850,19 @@ class _AiDetailState extends State<_AiDetail> {
   Store get store => widget.store;
   List<int> get ids => widget.ids;
   final expanded = <String>{};
+  @override
+  void initState(){
+    super.initState();
+    store.changes.addListener(changed);
+  }
+  void changed(){
+    if(ids.length==1&&store.changes.value.any(const {'learning','ai_hit','ai_state'}.contains))reload();
+  }
+  @override
+  void dispose(){
+    store.changes.removeListener(changed);
+    super.dispose();
+  }
   late Future<RowData> detail = load();
   Future<RowData> load() async => ids.length == 1
       ? _map(await Store.call('aiDetail', {'id': ids.first}))
@@ -920,6 +933,22 @@ class _AiDetailState extends State<_AiDetail> {
     if (name != null && mounted) await vote(name.trim(), value);
   }
 
+  Future<void> correctTag(String tag)async{
+    final action=await _sheet<String>(context,store,(sheet)=>SafeArea(
+      child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(16),children:[
+        _section(tag),
+        for(final op in ['正确','排除','替换','找漏标'])
+          LibraryRow(title:Text(op),onTap:()=>Navigator.pop(sheet,op)),
+      ])));
+    if(!mounted||action==null)return;
+    if(action=='找漏标')return find250(context,store,tag:tag);
+    if(action=='替换'){
+      await _edit231(context,store,ids,replace:tag);
+      if(mounted)reload();
+    }else{
+      await vote(tag,action=='正确'?1:-1);
+    }
+  }
   Future<void> vote(String tag, int value) async {
     if (tag.isEmpty) return;
     final local = _map(await Store.call('local23'));
@@ -1051,6 +1080,8 @@ class _AiDetailState extends State<_AiDetail> {
                                 )
                               : '已选 ${ids.length} 件',
                         ),
+                        if(_strings(data['first']).isNotEmpty)
+                          _caption240(c,'继续分析中 · ${_strings(data['first']).join("、")}'),
                         _strip231([
   _jump('编辑标签',()async{await _edit231(c,store,ids);if(mounted)reload();}),
   _jump('本机分析',()=>pushLibraryPage<void>(c,_Plan231(store,ids:ids))),
@@ -1109,7 +1140,11 @@ class _AiDetailState extends State<_AiDetail> {
                         ),
                         for (final tag in _strings(data['visible']))
                           LibraryRow(
-                            title: Text(tag),
+                            title: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onLongPress:()=>correctTag(tag),
+                              child:Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(tag)),
+                            ),
                             subtitle: Text(
                               hits.any(
                                     (h) => h['tag'] == tag && h['manual'] == 1,
@@ -1290,9 +1325,9 @@ class _AiDetailState extends State<_AiDetail> {
                                 trailing: number(r, 'atMs') < 0
                                     ? null
                                     : _jump(
-                                        '从头',
-                                        () =>
-                                            _playHit(c, store, r, start: true),
+                                        '片段与保存',
+                                        () =>pushLibraryPage<void>(c,RegionPage241(store,ids.first,
+                                          player:{'item':r['item'],'seekMs':r['atMs']})),
                                       ),
                               ),
                           ],

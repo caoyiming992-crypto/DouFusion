@@ -87,6 +87,9 @@ public class PreviewActivity extends AppCompatActivity {
   }
 
   public static boolean launch(Context context,ResourceItem item,List<ResourceItem> siblings,int seekMs,long work,boolean paused,boolean training) {
+    return launch(context,item,siblings,seekMs,work,paused,training,0);
+  }
+  public static boolean launch(Context context,ResourceItem item,List<ResourceItem> siblings,int seekMs,long work,boolean paused,boolean training,int loopEnd) {
     if (context == null || item == null) {
       return false;
     }
@@ -111,6 +114,7 @@ public class PreviewActivity extends AppCompatActivity {
     intent.putExtra("frozen",paused);
     if(item.id()!=null)intent.putExtra("child",item.id().longValue());
     if(seekMs>=-1)intent.putExtra("matchMs",seekMs);
+    if(seekMs>=0&&loopEnd>seekMs)intent.putExtra("clipStart",seekMs).putExtra("clipEnd",loopEnd);
     if ("image".equals(type) && siblings != null && !siblings.isEmpty()) {
       ArrayList<String> imageSources = new ArrayList<>();
       ArrayList<Long> imageIds=new ArrayList<>();
@@ -1043,6 +1047,11 @@ public class PreviewActivity extends AppCompatActivity {
 
   private void updateProgressViews(AppCompatSeekBar progressBar, int position) {
     if (progressBar == null || isScrubbing) {
+      return;
+    }
+    int end=getIntent().getIntExtra("clipEnd",0);
+    if(end>0&&position>=end&&videoView.isPlaying()){
+      videoView.seekTo(getIntent().getIntExtra("clipStart",0));
       return;
     }
     progressBar.setMax(Math.max(videoDuration, 1));

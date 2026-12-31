@@ -86,6 +86,12 @@ final class Catalog231 {
       if(LibraryLock.blocked(ai.context))return -1;
       if(!op.isEmpty()&&db.value("SELECT 1 FROM df_op WHERE token=?",op)!=0)return -2;
       if(!expected.isEmpty()&&(expected.equals("missing")||!expected.equals(revision(ids))))return -3;
+      if(call.argument("checked") instanceof Map<?,?> checked){
+        for(long id:ids){
+          String stamp=revision(List.of(id));
+          if(stamp.equals("missing")||!stamp.equals(checked.get(""+id)))return -3;
+        }
+      }
       if(verify&&db.value("SELECT 1 FROM json_each(?) z WHERE EXISTS(SELECT 1 FROM ai_feedback f WHERE f.work=z.value AND f.learn=1) OR EXISTS(SELECT 1 FROM df_box b WHERE b.work=z.value) LIMIT 1",ids.toString())!=0)return -4;
       long before=db.value("SELECT coalesce(max(id),0) FROM ai_feedback");
       for(var e:votes.entrySet()){
