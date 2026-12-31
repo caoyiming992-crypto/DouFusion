@@ -10,6 +10,8 @@ import com.hhst.dydownloader.manager.SourceKeyUtils;
 import com.hhst.dydownloader.util.*;
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /** Sparse luma pass followed by decoding selected presentation timestamps only. */
 final class AdaptiveFrames {
@@ -258,6 +260,9 @@ final class AdaptiveFrames {
   static Bitmap rgb(Picture frame,int rotation,int edge){
     return Grid.of(frame.area,edge).detach(frame).render(rotation);
   }
+  interface Early extends AiFrames.Guard {
+    void inspect(long item,long ms,Bitmap detached)throws IOException;
+  }
   interface Delivery { void send()throws IOException; }
   interface Visitor { Delivery take(long us,Image image)throws IOException; }
   static void pass(MediaExtractor ex,MediaFormat format,long[] pts,boolean exact,AiFrames.Guard guard,Movement240 movement,Visitor out)throws IOException{
@@ -447,7 +452,21 @@ final class AdaptiveFrames {
         // the uncached prefix of the chosen timestamps needs a second pass.
         long limit=Math.min(12L<<20,Runtime.getRuntime().maxMemory()/20);
         var held=new HashMap<Long,Samples>();
-        class Candidates implements Visitor {
+        class Candidates implements Visitor,AutoCloseable {
+          CompletableFuture<Void> head;
+          public void close() throws IOException {
+            // Drain even on stop or decode failure. No bitmap, model session
+            // or database lease may outlive this pass.
+            if(head==null)return;
+            try{head.join();}
+            catch(CompletionException error){
+              var cause=error.getCause();
+              if(cause instanceof IOException io)throw io;
+              if(cause instanceof RuntimeException ex)throw ex;
+              if(cause instanceof Error fatal)throw fatal;
+              throw error;
+            }
+          }
           int seen;
           Grid grid;
           Rect area;
@@ -469,11 +488,29 @@ final class AdaptiveFrames {
               else reuse=grid.detach(p);
               held.put(us,reuse);
             }
+            // For >4 slots the sharp first frame is an endpoint of the
+            // stratified selection. Four-view farthest-point sampling can
+            // replace it, so leave that protocol alone.
+            if(size==0&&us<1000&&cap>4&&points.get(0).detail>=24&&guard instanceof Early early){
+              var sample=reuse!=null?reuse:grid.detach(p);
+              return ()->{
+                // Render before returning to the codec. A sharper near-duplicate
+                // may immediately refill the reusable planes of this sample.
+                Bitmap detached=sample.render(rotation);
+                head=CompletableFuture.runAsync(()->{
+                  try{early.inspect(row.id,us/1000,detached);}
+                  catch(IOException error){throw new CompletionException(error);}
+                  finally{detached.recycle();}
+                },AnalysisJob.firstFrame);
+              };
+            }
             return null;
           }
         }
         if(movement!=null)movement.window(rotation,0,0,1,1);
-        pass(ex,f,times,false,guard,movement,new Candidates());
+        try(var candidates=new Candidates()){
+          pass(ex,f,times,false,guard,movement,candidates);
+        }
         var chosen=selectDistinct(points,cap,paired?duration:0);
         if(chosen.length==0)return 0;
         held.keySet().retainAll(Arrays.stream(chosen).boxed().toList());

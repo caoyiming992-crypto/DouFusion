@@ -30,7 +30,7 @@ final class RegionVotes241 {
   private final Map<Long,Page> recent=new LinkedHashMap<>();
   private final AiIndex db;
   RegionVotes241(AiIndex db){this.db=db;}
-  private static int[] energy(com.fasterxml.jackson.databind.JsonNode v){
+  static int[] energy(com.fasterxml.jackson.databind.JsonNode v){
     if(v.path("changes").asInt()<2||v.path("regions").size()!=16)return null;
     var cells=new int[16];
     for(int i=0;i<16;i++)cells[i]=v.path("regions").get(i).asInt();
@@ -111,7 +111,7 @@ final class RegionVotes241 {
     recent.putAll(next);
     while(recent.size()>WINDOW)recent.remove(recent.keySet().iterator().next());
   }
-  private static double movement(int[] a,int[] b){
+  static double movement(int[] a,int[] b){
     if(b==null)return 0;
     long den=0,num=0;
     for(int i=0;i<16;i++){den+=a[i]*a[i]+b[i]*b[i];num+=2L*a[i]*b[i];}

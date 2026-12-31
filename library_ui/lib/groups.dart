@@ -1300,32 +1300,11 @@ class _GroupFilterState extends State<GroupFilter> {
                     : '${date(number(r, "since"))} 至 ${date(number(r, "until") - 1)}',
               ),
               onTap: () async {
-                final v = await askText(
-                  c,
-                  store,
-                  '下载日期',
-                  '2026-01-01 2026-12-31',
-                );
-                if (v == null || !c.mounted) return;
-                final pair = v.split(RegExp(r'\s+'));
-                final d = DateTime.tryParse(pair.first),
-                    end = DateTime.tryParse(pair.last);
-                if (pair.length != 2 ||
-                    d == null ||
-                    end == null ||
-                    d.isAfter(end) ||
-                    pair.first != d.toIso8601String().split('T')[0] ||
-                    pair.last != end.toIso8601String().split('T')[0]) {
-                  await _report(c, store, '请填写起止日期，中间用空格分开');
-                  return;
-                }
+                final range=await _dates250(c,store);
+                if(range==null||!c.mounted)return;
                 r.remove('days');
-                r['until'] = DateTime(
-                  end.year,
-                  end.month,
-                  end.day + 1,
-                ).millisecondsSinceEpoch;
-                edit('since', d.millisecondsSinceEpoch);
+                r['until']=range['until'];
+                edit('since',range['since']);
               },
             ),
             LibraryRow(

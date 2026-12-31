@@ -145,7 +145,7 @@ final class Boxes241 {
     }
     return true;
   }
-  private byte[] clip(ResourceEntity row,long start,long end,Map<String,Object> bounds,AiFrames.Guard guard)throws IOException{
+  byte[] clip(ResourceEntity row,long start,long end,Map<String,Object> bounds,AiFrames.Guard guard)throws IOException{
     return AdaptiveFrames.readVideo(ai.context,row,(ex,format,rotation,duration)->{
       var motion=new Movement240();
       motion.window(rotation,(double)bounds.get("x"),(double)bounds.get("y"),(double)bounds.get("r"),(double)bounds.get("b"));

@@ -20,8 +20,8 @@ Widget _cta231(BuildContext c, String label, VoidCallback tap) => _primary(
   tap,
 );
 
-Future<void> _edit231(BuildContext c, Store store, List<int> ids, {String? accept}) async {
-  final edit=await _sheet<RowData>(c,store,(sheet)=>_Labels231(store,ids,accept:accept));
+Future<void> _edit231(BuildContext c, Store store, List<int> ids, {String? accept,String? replace}) async {
+  final edit=await _sheet<RowData>(c,store,(sheet)=>_Labels231(store,ids,accept:accept,replace:replace));
   if(edit==null || !c.mounted)return;
   final batch=number(edit,'batch');
   final undo=await modal<bool>(c,store:store,title:'已记录纠正',message:label(edit,'message'),
@@ -47,6 +47,7 @@ class _Labels231 extends StatefulWidget {
     this.next,
     this.onEdit,
     this.accept,
+    this.replace,
     this.selection,
     this.skip,
     this.verify = false,
@@ -57,7 +58,7 @@ class _Labels231 extends StatefulWidget {
   final bool frameReady;
   final VoidCallback? next, skip, onEdit;
   final bool verify;
-  final String? accept;
+  final String? accept, replace;
   final Set<String>? selection;
   @override
   State<_Labels231> createState() => _LabelState231();
@@ -100,6 +101,12 @@ class _LabelState231 extends State<_Labels231> {
     if (candidate!=null && names.containsKey(candidate)) {
       votes.putIfAbsent(candidate,()=>1);
     }
+    final old=widget.replace;
+    if(old!=null&&names.containsKey(old)){
+      votes[old]=-1;
+      filter='全部';
+      message='将排除「$old」。请选择正确标签，保存后可整批撤销。';
+    }
     teach = data['learn'] == true;
     return data;
   }
@@ -134,6 +141,10 @@ class _LabelState231 extends State<_Labels231> {
         if (base[k] != votes[k] || teach && teachExisting.contains(k))
           k: votes[k] ?? 0,
     };
+    if(widget.replace!=null&&(edits[widget.replace]!=-1||!edits.containsValue(1))){
+      setState(()=>message='请保留原词的排除状态，并选择一个新标签');
+      return;
+    }
     if (edits.isEmpty) {
       setState(() => message = '请先选择标签，未选择不会作为反例');
       return;
@@ -972,6 +983,7 @@ class _TasksState extends State<_Tasks231> with _VisibleRefresh<_Tasks231>{
             if(tab=='等待')_jump('恢复调度',()=>change('reconcile240')),
             _jump('历史学习',()=>pushLibraryPage<void>(c,StudyPage241(store))),
             _jump('试运行记录',()=>pushLibraryPage<void>(c,TrialPage241(store))),
+            _jump('离线性能',()=>perf250(c,store)),
             _jump('导出诊断',()=>_exports240(c,store)),
             _jump('学习记录',()=>pushLibraryPage<void>(c,_Tasks231(store,tab:'学习记录'))),
           ]),

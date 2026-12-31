@@ -26,6 +26,7 @@ part 'training.dart';
 part 'studio.dart';
 part 'lessons.dart';
 part 'regions.dart';
+part 'find250.dart';
 part 'rules.dart';
 part 'shelf.dart';
 part 'shortcuts.dart';
@@ -2013,7 +2014,7 @@ class _WorkPageState extends State<WorkPage> {
               store,
               '搜索作品、博主或标签',
               (v) {
-                searching = v.isNotEmpty;
+                if(searching!=v.trim().isNotEmpty)setState(()=>searching=v.trim().isNotEmpty);
                 feed.onSearch(v);
               },
               controller: feed.search,
@@ -2103,6 +2104,12 @@ class _WorkPageState extends State<WorkPage> {
               ],
             ),
           ),
+          if(searching||label(visual,'q').isNotEmpty||_strings(visual['all']).length==1)
+            _strip231([
+              if(searching||label(visual,'q').isNotEmpty)_jump('解析组合条件',()=>query250(context,store,searching?feed.search.text:label(visual,'q'))),
+              if(_strings(visual['all']).length==1)
+                _jump('找漏标',()=>find250(context,store,tag:_strings(visual['all']).single)),
+            ]),
           if (visual.isNotEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
