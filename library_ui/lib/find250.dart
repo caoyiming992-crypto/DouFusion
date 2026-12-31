@@ -290,10 +290,13 @@ class _Near250State extends State<_Near250> {
     if (busy) return;
     setState(() => busy = true);
     try {
+      final teach = await _learn250(context, widget.store);
+      if (!mounted || teach == null) return;
       final ids = rows.map((r) => number(r, 'id')).toList();
       final result = _map(
         await Store.call('aiAction', {
           'action': 'edit231',
+          'teach': teach,
           'changes': {widget.tag: sign},
           'ids': ids,
           'operation': 'near-${DateTime.now().microsecondsSinceEpoch}',
@@ -305,31 +308,15 @@ class _Near250State extends State<_Near250> {
         }),
       );
       if (!mounted) return;
-      final batch = number(result, 'batch');
       if (result['saved'] == true) {
         selected.removeAll(ids);
         skip.addAll(ids);
         widget.store.changes.value = {'learning', 'ai_hit'};
       }
-      final undo = await modal<bool>(
-        context,
-        store: widget.store,
-        title: result['saved'] == true ? '已记录' : '未修改',
-        message: label(result, 'message'),
-        actions: [
-          if (batch > 0) dialogAction(context, '撤销', true),
-          dialogAction(context, '好'),
-        ],
-      );
-      if (undo == true && mounted) {
-        final note = await _ai('undo231', {'key': '$batch'});
+      if (await _receipt250(context, widget.store, result) && mounted) {
         skip.removeAll(ids);
-        widget.store.changes.value = {'learning', 'ai_hit'};
-        if (mounted) {
-          data = load();
-          await _report(context, widget.store, note);
-        }
       }
+      if (mounted && result['saved'] == true) data = load();
     } on PlatformException catch (e) {
       if (mounted) await _report(context, widget.store, e.message ?? '未保存');
     } finally {
@@ -397,11 +384,8 @@ class _Near250State extends State<_Near250> {
                             ),
                           ),
                           _jump(
-                            '历史学习',
-                            () => pushLibraryPage<void>(
-                              c,
-                              StudyPage241(widget.store),
-                            ),
+                            '学习并补标',
+                            () => openStudy250(c, widget.store),
                           ),
                           if (number(result, 'pending') > 0)
                             _jump(

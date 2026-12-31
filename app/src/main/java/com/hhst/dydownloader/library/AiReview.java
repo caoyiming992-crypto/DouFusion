@@ -46,16 +46,16 @@ final class AiReview {
   String receipt(){
     if(changes==0)return "已记录过此决定，没有重复计票";
     var summary=new ArrayList<String>();
-    if(learned>0)summary.add(learned+" 项已加入本机学习库");
-    if(pending>0)summary.add(pending+" 项待提取本机特征");
+    if(learned>0)summary.add(learned+" 项已记住 · 仅在本机使用");
+    if(pending>0)summary.add(pending+" 项已保存，等待学习 · 待提取本机特征");
     if(held>0)summary.add(held+" 项仅用于测试 · 只计独立预测");
     if(manual>0)summary.add(manual+" 项只改本条");
-    if(unsupported>0)summary.add(unsupported+" 项仅标注 · 规则、保留集或复核范围不支持学习");
+    if(unsupported>0)summary.add(unsupported+" 项仅标注 · 已停用、保留集或复核范围不支持学习");
     return "已记录 "+changes+" 项 · "+String.join("，",summary);
   }
   void correct(List<Long> ids,String tag,int vote,boolean teach,boolean validate,String mode){
     if(vote<-1||vote>1)throw new IllegalArgumentException("未知标注状态");
-    boolean supported=canLearn(mode)&&!tag.equals("限制展示")&&!Vision.ACCOUNT.contains(tag);
+    boolean supported=canLearn(mode)&&!ai.shared.getStringSet("disabledRules",Set.of()).contains(tag)&&!tag.equals("限制展示")&&!Vision.ACCOUNT.contains(tag);
     var targets=new ArrayList<Long>();
     for(long id:new LinkedHashSet<>(ids)){
       var state=db.rows("""

@@ -134,11 +134,10 @@ public final class MediaLibraryActivity extends FlutterActivity {
   }
 
   private boolean backgroundBackfill;
+  private final java.util.function.Consumer<Set<String>> previewBatch=dataObserver::onInvalidated;
   private final android.content.SharedPreferences.OnSharedPreferenceChangeListener previewUpdates=(p,key)->{
-    if(("backfill".equals(key)&&!p.getBoolean("backfill",false))||
-        ("previewPaused".equals(key)&&p.getBoolean("previewPaused",false))){
-      // Invalidate covers once at completion, not on every checkpoint.
-      dataObserver.onInvalidated(Set.of("preview_progress","preview_ready","preview_frames"));
+    if("backfill".equals(key)||"previewPaused".equals(key)||"previews".equals(key)){
+      dataObserver.onInvalidated(Set.of("preview_progress","preview_summary"));
     }else if("previewDone".equals(key)||"previewWait".equals(key)||"previewWarning".equals(key)){
       dataObserver.onInvalidated(Set.of("preview_progress"));
     }
@@ -211,6 +210,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
     super.onStart();
     AnalysisJob.observe(lessonUpdates);
     AnalysisJob.visible(this,true);
+    PreviewJob.observe(previewBatch,true);
     PreviewJob.prefs(this).registerOnSharedPreferenceChangeListener(previewUpdates);
     PreviewJob.resume(this);
     libraryVisible = true;
@@ -227,6 +227,7 @@ public final class MediaLibraryActivity extends FlutterActivity {
   @Override protected void onStop() {
     libraryVisible = false;
     backgroundBackfill=PreviewJob.backfill(PreviewJob.prefs(this));
+    PreviewJob.observe(previewBatch,false);
     PreviewJob.prefs(this).unregisterOnSharedPreferenceChangeListener(previewUpdates);
     syncQueueVisibility();
     cancelLink();
@@ -441,11 +442,24 @@ public final class MediaLibraryActivity extends FlutterActivity {
     var resources = database.resourceDao();
     long id = number(call, "id");
     switch (call.method) {
-      case "previewSettings" -> {return PreviewJob.settings(this,Boolean.TRUE.equals(call.argument("progress")));}
+      case "previewSettings" -> {
+        var settings=PreviewJob.settings(this,Boolean.TRUE.equals(call.argument("progress")));
+        settings.put("lockedDevice",LibraryLock.localConsent(this));
+        return settings;
+      }
       case "previewAction" -> {
         String command=str(call,"action");
+        if(command.equals("lockedDevice")){
+          if(!libraryVisible||LibraryLock.blocked(this)||!PreviewJob.prefs(this).getBoolean("libraryLock",false))
+            throw new IllegalStateException("请先解锁媒体库");
+          if(!PreviewJob.prefs(this).edit().putBoolean("lockedDevice",number(call,"value")==1).commit())
+            throw new IllegalStateException("设置未保存");
+          AnalysisJob.reconcile(this);
+          return true;
+        }
         PreviewJob.command(this,command,(int)number(call,"value"));
         if(command.equals("clear")||command.equals("mode"))refreshCopies();
+        if(command.equals("clear"))dataObserver.onInvalidated(Set.of("preview_ready","preview_summary"));
         return true;
       }
       case "avatar" -> {
@@ -568,6 +582,10 @@ public final class MediaLibraryActivity extends FlutterActivity {
         });
       }
       case "local23" -> {
+        if(Boolean.TRUE.equals(call.argument("learnOnly"))){
+          var p=AiLibrary.prefs(this);
+          return Map.of("learn",p.getBoolean("learn",false),"learnChosen",p.contains("learn"));
+        }
         var ai=new AiLibrary(this);var local=new Local23(ai);
         var checks=new ArrayList<Map<String,Object>>();
         for(var r:ai.index.rows("SELECT tag FROM df_private UNION SELECT tag FROM ai_feedback WHERE learn=1 UNION SELECT tag FROM df_prediction EXCEPT SELECT tag FROM df_limited"))
@@ -994,9 +1012,15 @@ public final class MediaLibraryActivity extends FlutterActivity {
       if (!libraryVisible) return null;
       var frames=PreviewJob.frames(this,child);
       if(!frames.isEmpty()){
-        var first=frames.get(0);
-        var local=PreviewJob.read(this,(long)first.get("item"),(long)first.get("atMs"));
-        if(local!=null)return local;
+        for(var frame:frames){
+          var local=PreviewJob.read(this,(long)frame.get("item"),(long)frame.get("atMs"));
+          if(local!=null&&local.length>0){
+            var bounds=new android.graphics.BitmapFactory.Options();
+            bounds.inJustDecodeBounds=true;
+            android.graphics.BitmapFactory.decodeByteArray(local,0,local.length,bounds);
+            if(bounds.outWidth>0&&bounds.outHeight>0)return local;
+          }
+        }
       }
       String ref = LibraryCopies.resolve(this, child);
       if (ref == null || ref.isBlank() || StorageReferenceUtils.isRemoteReference(ref)) continue;

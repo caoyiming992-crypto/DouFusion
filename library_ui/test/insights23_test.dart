@@ -22,6 +22,9 @@ void main() {
         await t.binding.setSurfaceSize(size);
         addTearDown(() => t.binding.setSurfaceSize(null));
         final writes = <String>[];
+        bool? consent = size.width==360 ? null : size.height==824;
+        final edits = <Map>[];
+        var practiced = false;
         messenger.setMockMethodCallHandler(Store.channel, (call) async {
           if (call.method == 'thumb') {
             return base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNQD0h+7hPFwMDAcClPHAAb9QO/rNZ0kAAAAABJRU5ErkJggg==');
@@ -31,7 +34,7 @@ void main() {
           if(call.method=='catalog231')return {'words':[{'tag':'偏好甲','name':'偏好甲'},{'tag':'偏好乙','name':'偏好乙'}],'learn':true};
           if (call.method == 'train23')
             return {
-              'work': writes.contains('edit231')||call.arguments['id'] == 2 ? 2 : 1,
+              'work': practiced||call.arguments['id'] == 2 ? 2 : 1,
               'queue': [
                 {'work': 1, 'verify': 0},
                 {'work': 2, 'verify': 1},
@@ -51,7 +54,7 @@ void main() {
           if (call.method == 'local23')
             return {
               'history': {'remaining': 2, 'profiles': 2, 'state': '暂停'},
-              'learn': true,
+              'learn': consent==true,'learnChosen':consent!=null,
               'personal': true,
               'checks': [
                 {
@@ -91,7 +94,16 @@ void main() {
             };
           if (call.method == 'aiAction') {
             writes.add(call.arguments['action']);
-            return call.arguments['action']=='edit231'?'已保存 1 项':'已更新';
+            if(call.arguments['action']=='learn')consent=call.arguments['value'];
+            if(call.arguments['action']=='undo231'){
+              expect(call.arguments['key'],'12');return '已恢复 1 项人工决定';
+            }
+            if(call.arguments['action']=='edit231'){
+              edits.add(call.arguments);
+              practiced=call.arguments['advance']==true;
+              return {'saved':true,'message':'已保存 1 项','batch':12};
+            }
+            return '已更新';
           }
           return null;
         });
@@ -127,8 +139,23 @@ void main() {
         await show(LocalWorkPage(store: store, work: const {'id': 1}));
         await tap('标签与纠正');
         await tap('符合');
-        await tap('只改本条');
-        expect(writes, ['manual']);
+        final first=consent==null;
+        if(first)await tap('允许学习');
+        expect(edits.single['changes'],{'舞蹈':1});
+        expect(edits.single['teach'],consent);
+        expect(edits.single['receipt'],true);
+        await tap('撤销这次');
+        await tap('好');
+        await tap('不符');
+        expect(edits.last['changes'],{'舞蹈':-1});
+        expect(edits.last['teach'],consent);
+        await tap('好');
+        final tag=find.text('舞蹈').first;
+        await t.ensureVisible(tag);await t.longPress(tag);await t.pumpAndSettle();
+        await tap('更多');await tap('仅本条 · 符合');
+        expect(edits.last['teach'],false);
+        await tap('好');
+        expect(writes,[if(first)'learn','edit231','undo231','edit231','edit231']);
         await tap('我的审美');
         await tap('继续');
         expect(find.textContaining('审美练习'), findsOneWidget);
@@ -142,7 +169,8 @@ void main() {
         await tap('偏好甲');
         await tap('保存并下一件');
         expect(find.textContaining('独立验证'), findsOneWidget);
-        expect(writes, ['manual', 'edit231']);
+        expect(writes, [if(first)'learn','edit231','undo231','edit231','edit231','edit231']);
+        expect(edits.last['advance'],true);
         final before = List.of(writes);
         await show(AiPage(store, panel: '历史作品分析'));
         await tap('选择条数与报价');

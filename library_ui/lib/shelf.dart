@@ -218,6 +218,7 @@ class _AutoState extends State<_AutoCard> with _VisibleRefresh<_AutoCard>{
       if(_wideShelf(c))
         Row(children:[Expanded(flex:5,child:control),const SizedBox(width:18),Expanded(flex:6,child:actions)])
       else ...[control,const SizedBox(height:10),actions],
+      _repairRow250(c,store,home:true),
       if(notice.isNotEmpty)_caption240(c,notice),
       if(running+waiting>0)_touch(Row(children:[
         Expanded(child:_caption240(c,'正在处理 $running 件 · 等待 $waiting 件')),

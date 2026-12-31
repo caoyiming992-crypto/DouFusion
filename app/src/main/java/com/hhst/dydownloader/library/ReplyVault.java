@@ -92,7 +92,7 @@ public final class ReplyVault {
       if(!p.edit().putBoolean("mature",false).putLong("rawTicket",p.getLong("rawTicket",0)+1).commit())return false;
       ReviewScope.setActive(db,false);
       db.write("DELETE FROM df_rating_open");
-      return PreviewJob.prefs(c).edit().putBoolean("libraryLock",false).commit();
+      return PreviewJob.prefs(c).edit().putBoolean("libraryLock",false).remove("lockedDevice").commit();
     }
   }
   static boolean take(AiLibrary ai){

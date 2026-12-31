@@ -910,6 +910,10 @@ class _LocalWorkPageState extends State<LocalWorkPage> {
                 onPressed: () => action(context, 'original', {'id': id}),
               ),
 
+              prism.PopupMenuItem(label: '补全封面与照片', onPressed: () async {
+                await pushLibraryPage<void>(context, PreviewSettings(store,repair:true));
+                if (mounted) setState(() => details = loadDetails());
+              }),
               prism.PopupMenuItem(label: '校验并补存原件', onPressed: () => retain()),
               prism.PopupMenuItem(
                 label: '重新下载',

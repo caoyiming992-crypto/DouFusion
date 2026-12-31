@@ -1,5 +1,9 @@
 part of 'main.dart';
 
+Future<void> openStudy250(BuildContext c,Store store)async{
+  await pushLibraryPage<void>(c,StudyPage241(store,organize:true));
+}
+
 Widget studyLink(BuildContext c,Store store)=>LibraryRow(
   title:const Text('学习全部历史标注'),
   subtitle:const Text('用以前的纠正在本机整理作品'),
@@ -7,7 +11,8 @@ Widget studyLink(BuildContext c,Store store)=>LibraryRow(
   onTap:()=>pushLibraryPage<void>(c,StudyPage241(store)));
 
 class StudyPage241 extends StatefulWidget {
-  const StudyPage241(this.store,{super.key});
+  const StudyPage241(this.store,{this.organize=false,super.key});
+  final bool organize;
   final Store store;
   @override State<StudyPage241> createState()=>_StudyState();
 }
@@ -17,7 +22,8 @@ class _StudyState extends State<StudyPage241> with _VisibleRefresh<StudyPage241>
   @override Set<String> get tables=>const {'learning','availability','policy','ai_hit'};
   RowData scan={}, task={};
   bool hold=false, legacy=false, saving=false, selectionChanged=false;
-  String mode='learn',problem='';
+  late String mode=widget.organize?'unmarked':'learn';
+  String problem='';
   int serial=0;
   static const modes={
     'learn':'只学习历史标注','unmarked':'再补全未标注作品',
@@ -115,11 +121,15 @@ class _StudyState extends State<StudyPage241> with _VisibleRefresh<StudyPage241>
     final choices=!active&&!const {'失败','暂停'}.contains(task['state']);
     final errors=Store.rowList(task['errors']),recent=Store.rowList(task['recent']);
     return LibraryPage(children:[
-      _Top('历史标注',back:true,actions:[_round(c,'刷新',const GlyphIcon(AppGlyphs.elapsed),read)]),
+      _Top(widget.organize?'学习并补标':'历史标注',back:true,actions:[_round(c,'刷新',const GlyphIcon(AppGlyphs.elapsed),read)]),
       Expanded(child:ListView(padding:const EdgeInsets.fromLTRB(14,5,14,36),children:[
         if(problem.isNotEmpty)LibraryRow(title:Text(problem),trailing:_jump('重试',read)),
         if(task.isNotEmpty)card(c),
         if(scan.isNotEmpty)...[
+          if(widget.organize)_caption240(c,'先学习已授权的人工标注，再用本机特征补标。仅本条、停用词和私密作品不会进入学习。',lines:4),
+          if(const {'暂停','失败'}.contains(task['state'])&&task['mode']!='learn'&&scan['personal']==false)
+            LibraryRow(title:const Text('本机预测已关闭，须开启后才能继续补标。'),
+              trailing:_jump('开启预测',()=>act('personal',value:true))),
           _heading(c,'我的标注',action:_jump('集中确认',()async{
             await pushLibraryPage<void>(c,_Proposals241(store));
             if(mounted)await read();
@@ -147,7 +157,11 @@ class _StudyState extends State<StudyPage241> with _VisibleRefresh<StudyPage241>
             const SizedBox(height:10),
             _caption240(c,'仅在本机运行，不发起云端请求。保留人工标注和排除。开始新批次将结束上一批的撤销期。',lines:4),
             const SizedBox(height:10),
-            _cta231(c,saving?'正在保存…':'学习全部历史标注',()=>act('begin')),
+            if(mode!='learn'&&scan['personal']==false)
+              LibraryRow(title:const Text('本机预测已关闭'),subtitle:const Text('可只学习，或开启后继续补标。'),
+                trailing:_jump('开启预测',()=>act('personal',value:true)))
+            else
+              _cta231(c,saving?'正在保存…':widget.organize&&mode!='learn'?'开始学习并补标':'学习全部历史标注',()=>act('begin')),
           ],
           if(errors.isNotEmpty)...[_heading(c,'需处理'),for(final row in errors)work(row,error:true)],
           if(recent.isNotEmpty)...[_heading(c,'最近更新'),for(final row in recent)work(row)],

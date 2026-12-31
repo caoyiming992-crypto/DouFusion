@@ -81,7 +81,7 @@ final class FramePair {
   }
   static String collect(AiLibrary ai,long work,String precision,boolean local,boolean preview,
                         AiFrames.Guard guard,Sink sink,Set<String> only,Map<String,String> gaps)throws IOException{
-    if(!only.isEmpty())return read(ai,work,precision,local,preview,guard,sink,only,gaps);
+    if(!only.isEmpty()||local&&LibraryLock.blocked(ai.context))return read(ai,work,precision,local,preview,guard,sink,only,gaps);
     String provider=AiLibrary.current(ai.context);
     var pair=ai.index.rows("""
         SELECT a.generation l,b.generation r,coalesce((SELECT revision FROM df_media WHERE work=a.work),0) rev

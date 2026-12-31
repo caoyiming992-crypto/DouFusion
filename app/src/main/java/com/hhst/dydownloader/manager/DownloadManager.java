@@ -177,6 +177,7 @@ public class DownloadManager {
     var staging = new DownloadStaging(context, task.getKey());
     final Publication publication = new Publication(task, timings, staging);
     File copyPlan = null;
+    boolean reserved = false;
     try {
       DownloadQueue.requireActive(task);
       if (item == null) throw new IOException("Empty task");
@@ -223,6 +224,7 @@ public class DownloadManager {
           BridgeSettings.prefs(context).edit().putString("copyWarning", "副本恢复记录写入失败，请检查存储空间。").apply();
         }
       }
+      reserved = com.hhst.dydownloader.library.AnalysisJob.reserve(context, database);
       long databaseBegin = android.os.SystemClock.elapsedRealtime();
       DownloadQueue.completeTask(task, () -> {
         saveWorkToHome(task, payload.profile(), assets, payload.imagePost(), hook, details, replaced, previous);
@@ -275,6 +277,7 @@ public class DownloadManager {
       }
     } finally {
       activeDownload = null;
+      com.hhst.dydownloader.library.AnalysisJob.transferred(context, reserved, publication.committed);
       if (!publication.committed && copyPlan != null) {
         com.hhst.dydownloader.util.LibraryOriginals.store(context).finish(copyPlan);
       }
@@ -287,7 +290,6 @@ public class DownloadManager {
         publication.details().forEach((ref,asset)->previews.put(ref,asset.staged()));
         com.hhst.dydownloader.library.PreviewJob.saved(context,previews);
         staging.remove();
-        com.hhst.dydownloader.library.AnalysisJob.afterSave(context);
       }
       if (task.getStatus() != DownloadTask.Status.COMPLETED
           && task.getStatus() != DownloadTask.Status.FAILED) DownloadNotices.remove(context, task);
@@ -904,6 +906,12 @@ public class DownloadManager {
             root.height = primary.height();
           }
           resourceDao.update(root);
+          // Re-downloading an older, never analysed root has no INSERT trigger.
+          // Admit only this explicit save, never a metadata edit or a cancelled job.
+          if (replacing) database.getOpenHelper().getWritableDatabase().execSQL(
+              "INSERT OR IGNORE INTO df_inbox(work,device,cloud,target,origin) "
+                  + "SELECT ?1,device,cloud,target,'新下载' FROM df_mode WHERE (device=1 OR cloud<>'') "
+                  + "AND NOT EXISTS(SELECT 1 FROM ai_state WHERE work=?1)", new Object[]{rootId});
           DownloadTask finished = task.copy();
           finished.setStatus(DownloadTask.Status.COMPLETED);
           finished.setProgress(100);

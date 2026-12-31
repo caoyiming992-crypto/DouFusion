@@ -78,6 +78,7 @@ void main(List<String> arguments) {
 class Store extends ChangeNotifier {
   static const channel = MethodChannel('doufusion/media-library');
   static final thumbCache = LinkedHashMap<Object, Future<Uint8List?>>();
+  static final _thumbAliases = LinkedHashMap<int, String>();
   static final defaults = <String, Object?>{
     'quality': 'ultra',
     'motion': 'full',
@@ -137,7 +138,16 @@ class Store extends ChangeNotifier {
       if (event.method != 'changed' || closed) return null;
       final tables = (event.arguments as List).cast<String>().toSet();
       final resourcesChanged = tables.contains('resources');
-      if (resourcesChanged || tables.contains('preview_ready')) thumbCache.clear();
+      if (resourcesChanged || tables.contains('preview_ready')) {
+        thumbCache.clear();
+        _thumbAliases.clear();
+      } else {
+        for (final change in tables.where((e) => e.startsWith('preview:'))) {
+          final id = int.parse(change.substring(8));
+          thumbCache.remove(id);
+          thumbCache.remove(_thumbAliases.remove(id));
+        }
+      }
       if (tables.contains('preview_ready') || tables.contains('preview_frames')) {
         previews.value++;
       }
@@ -264,6 +274,11 @@ class Store extends ChangeNotifier {
   static Future<Uint8List?> thumb(int id, String? coverRef) {
     if (id == 0 && coverRef == null) return Future.value();
     final key = coverRef ?? id;
+    if (id != 0 && coverRef != null) {
+      _thumbAliases.remove(id);
+      _thumbAliases[id] = coverRef;
+      if (_thumbAliases.length > 192) _thumbAliases.remove(_thumbAliases.keys.first);
+    }
     final existing = thumbCache.remove(key);
     final result =
         existing ??
@@ -1473,8 +1488,15 @@ class PageFeed extends ChangeNotifier {
     if (!invalidates(event)) {
       if (endpoint == 'works' &&
           (event.contains('preview_frames') || event.contains('preview_ready'))) {
-        for (var i = 0; i < rows.length; i += 40) {
-          _durationPages.add(i);
+        if (event.any((e) => e.startsWith('preview:')) && !event.contains('preview_ready')) {
+          for (var i = 0; i < rows.length; i++) {
+            if (event.contains("preview:${rows[i]['id']}") && rows[i]['kind']=='video' &&
+                number(rows[i], 'duration') == 0) _durationPages.add(i-i%40);
+          }
+        } else {
+          for (var i = 0; i < rows.length; i += 40) {
+            _durationPages.add(i);
+          }
         }
         if (visible && _durationPages.isNotEmpty) notifyListeners();
       }

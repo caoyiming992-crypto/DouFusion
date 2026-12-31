@@ -338,12 +338,9 @@ public abstract class AppDatabase extends RoomDatabase {
       createReview(db); createInsights(db); createDevice(db);
       AnalysisSchema.create(db,context,false);
       LessonsSchema.create(db,false);
-      if(context!=null){
-        var prefs=context.getSharedPreferences("ai_library",Context.MODE_PRIVATE);
-        if(!prefs.contains("learn"))prefs.edit().putBoolean("learn",true).apply();
-      }
     }
     @Override public void onOpen(@NonNull SupportSQLiteDatabase db) {
+      AnalysisSchema.ready(db);
       if(context!=null)com.hhst.dydownloader.library.ReviewScope.syncRating(db,context);
       // The process may have died after saving but before enqueue. Only
       // probe persisted work on open, then defer discovery to its own lane.

@@ -54,19 +54,26 @@ final class LibraryCopies {
     String error = "";
     boolean paused = false;
     pages: do {
-      List<ResourceEntity> rows = id == 0 ? db.libraryDao().originalPage(after) : dao.getByParentId(id);
-      if (rows.isEmpty() && id != 0) {
+      // A legacy video with only a platform cover child still has its movie on the root.
+      List<ResourceEntity> rows = id == 0 ? db.libraryDao().previewPage(after) : dao.getByParentId(id);
+      if (id != 0 && rows.stream().allMatch(r -> r.sourceKey != null && r.sourceKey.endsWith("#cover"))) {
         var work = dao.getById(id);
-        if (work != null) rows = List.of(work);
+        if (work != null && (rows.isEmpty() || work.type == CardType.VIDEO)) {
+          rows = new java.util.ArrayList<>(rows);
+          rows.add(work);
+        }
       }
       if (rows.isEmpty()) break;
       for (var row : rows) {
         if (!visible.getAsBoolean() || Thread.currentThread().isInterrupted()) { paused = true; break pages; }
         after = row.id;
-        if (row.downloadPath == null || row.downloadPath.isBlank()
-            || StorageReferenceUtils.isRemoteReference(row.downloadPath)) continue;
         try {
           if (verifiedCopy(context, row)) { existing++; continue; }
+          if (row.downloadPath == null || row.downloadPath.isBlank()
+              || StorageReferenceUtils.isRemoteReference(row.downloadPath)) {
+            missing++; error = "部分原件没有本地来源。预览不能还原高清文件，请在作品详情重新关联。";
+            continue;
+          }
           capture(context, row, StorageReferenceUtils.parseReference(row.downloadPath), visible, false);
           saved++;
         } catch (java.io.InterruptedIOException stopped) {
