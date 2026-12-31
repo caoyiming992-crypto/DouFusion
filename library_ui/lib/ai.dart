@@ -937,7 +937,7 @@ class _AiDetailState extends State<_AiDetail> {
     final action=await _sheet<String>(context,store,(sheet)=>SafeArea(
       child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(16),children:[
         _section(tag),
-        for(final op in ['正确','排除','替换','找漏标'])
+        for(final op in ['正确','排除','替换','找漏标','更多'])
           LibraryRow(title:Text(op),onTap:()=>Navigator.pop(sheet,op)),
       ])));
     if(!mounted||action==null)return;
@@ -945,36 +945,39 @@ class _AiDetailState extends State<_AiDetail> {
     if(action=='替换'){
       await _edit231(context,store,ids,replace:tag);
       if(mounted)reload();
+    }else if(action=='更多'){
+      final option=await _sheet<String>(context,store,(sheet)=>SafeArea(
+        child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(16),children:[
+          _section(tag),
+          for(final op in ['仅本条 · 符合','仅本条 · 不符合',if(ids.length==1)...['独立验证 · 符合','独立验证 · 不符合']])
+            LibraryRow(title:Text(op),onTap:()=>Navigator.pop(sheet,op)),
+        ])));
+      if(option==null||!mounted)return;
+      await vote(tag,option.endsWith('不符合')?-1:1,
+        once:option.startsWith('仅本条'),verify:option.startsWith('独立验证'));
     }else{
       await vote(tag,action=='正确'?1:-1);
     }
   }
-  Future<void> vote(String tag, int value) async {
-    if (tag.isEmpty) return;
-    final local = _map(await Store.call('local23'));
-    if (!mounted) return;
-    final mode = value == 0
-        ? 'one'
-        : await modal<String>(
-            context,
-            store: store,
-            title: '${value == 1 ? "符合" : "不符合"} · $tag',
-            content: const Text('只修改作品不会训练。验证仅记录预测后的独立判断，不作为示例。'),
-            actions: [
-              dialogAction(context, '取消'),
-              dialogAction(context, '只改本条', 'one'),
-              if (ids.length == 1 && local['learn'] == true)
-                dialogAction(context, '验证', 'verify'),
-              if(local['learn']==true)dialogAction(context,'也用于学习','teach'),
-            ],
-          );
-    if (mode != null && mounted)
-      await run('manual', {
-        'key': tag,
-        'value': value,
-        'teach': mode != 'one',
-        'verify': mode == 'verify',
-      });
+  Future<void> vote(String tag,int value,{bool once=false,bool verify=false})async{
+    if(tag.isEmpty||busy)return;
+    if(value==0)return run('manual',{'key':tag,'value':0,'teach':false});
+    setState(()=>busy=true);
+    try{
+      final teach=once?false:await _learn250(context,store);
+      if(teach==null||!mounted)return;
+      final result=_map(await Store.call('aiAction',{
+        'action':'edit231','ids':ids,'changes':{tag:value},
+        'operation':'correct-${DateTime.now().microsecondsSinceEpoch}',
+        'origin':'作品纠正','teach':teach,'verify':verify,'receipt':true,
+      }));
+      if(!mounted)return;
+      if(result['saved']==true)store.changes.value={'learning','ai_hit'};
+      await _receipt250(context,store,result);
+      if(mounted&&ids.length>1)reload();
+    }on PlatformException catch(e){
+      if(mounted)await _report(context,store,e.message??'保存失败');
+    }finally{if(mounted)setState(()=>busy=false);}
   }
 
   Future<void> similar(String focus) async {

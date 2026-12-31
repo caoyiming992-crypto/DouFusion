@@ -15,7 +15,7 @@ Set-Location ..
 .\gradlew.bat -Parm64Only=true :app:assembleRelease
 ```
 
-包名为 `org.doufusion.personal`，版本名 2.5.0，versionCode 34。覆盖安装使用旧版相同的签名证书，签名凭据由持有者单独提供。ARM64 交付使用 `-Parm64Only=true`，通用包可用于 x86_64 模拟器验收。
+包名为 `org.doufusion.personal`，版本名 2.5.0，versionCode 35。覆盖安装使用旧版相同的签名证书，签名凭据由持有者单独提供。ARM64 交付使用 `-Parm64Only=true`，通用包可用于 x86_64 模拟器验收。
 
 Room 从 12 迁到 13，增加可为空的 `resources.authorPublicId` 并重建 `library_works` 只读视图。保留下载记录、文件 URI、收藏关系、博主内部关联键及应用设置。旧 APK 的数据库层只支持自己的 schema 版本，已迁移的数据库不能直接用旧 APK 打开。升级时直接覆盖安装。
 

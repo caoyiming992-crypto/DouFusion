@@ -47,9 +47,58 @@ public final class AnalysisJob extends JobService {
     return intake.schedule(release,2000,TimeUnit.MILLISECONDS);
   }
   static boolean foreground(){return visible;}
+  private static volatile long settleUntil;
+  static void historyPriority(Context c,boolean ordered){
+    // Only the model worker changes its own nice value. Never speed up the
+    // download threads, the UI or an unrequested background batch.
+    if(!Thread.currentThread().getName().equals("df-vision"))return;
+    boolean high=ordered&&visible&&SystemClock.elapsedRealtime()>=settleUntil
+        &&c.getSystemService(PowerManager.class).getCurrentThermalStatus()==PowerManager.THERMAL_STATUS_NONE;
+    int nice=high?5:android.os.Process.THREAD_PRIORITY_BACKGROUND;
+    if(android.os.Process.getThreadPriority(android.os.Process.myTid())!=nice){
+      try{android.os.Process.setThreadPriority(nice);}
+      catch(SecurityException denied){android.util.Log.i("DFRun","history:system priority");return;}
+      android.util.Log.i("DFRun",high?"history:foreground":"history:balanced");
+    }
+  }
   static void visible(Context c,boolean value){
     visible=value;
     reconcile(c);
+  }
+  // Fence the final Room commit with the same durable ticket that drains it.
+  // The worker cannot retire that ticket while a publication is in flight.
+  private static int publishing;
+  public static boolean reserve(Context c,com.hhst.dydownloader.db.AppDatabase database){
+    try{
+      if(new AiIndex(database).value("SELECT 1 FROM df_mode WHERE device=1 OR cloud<>''")==0)return false;
+      synchronized(device){
+        var scheduler=c.getSystemService(JobScheduler.class);
+        if(device.ticket==null&&scheduler.getPendingJob(LOCAL_JOB)==null){
+          var job=new JobInfo.Builder(LOCAL_JOB,new ComponentName(c,AnalysisJob.class))
+              .setPersisted(true).setRequiresBatteryNotLow(true).setExtras(delivery()).setOverrideDeadline(5000).build();
+          if(scheduler.schedule(job)!=JobScheduler.RESULT_SUCCESS){
+            prefs(c).edit().putString("dispatchError","系统未接受保存交接，提交后重排").apply();
+            return false;
+          }
+        }
+        publishing++;
+        return true;
+      }
+    }catch(RuntimeException error){
+      prefs(c).edit().putString("dispatchError","保存交接失败 · "+error.getClass().getSimpleName()).apply();
+      return false;
+    }
+  }
+  public static void transferred(Context c,boolean reserved,boolean committed){
+    // Release on the admission executor so a job finishing at the same time
+    // cannot cancel the reservation before the inbox becomes visible.
+    if(reserved){
+      var app=c.getApplicationContext();
+      intake.execute(()->{
+        synchronized(device){publishing--;}
+        admit(app);
+      });
+    }else if(committed||device.running||device.ticket!=null)afterSave(c);
   }
   static void reconcile(Context c){afterSave(c);}
   public static void afterSave(Context c){
@@ -57,15 +106,16 @@ public final class AnalysisJob extends JobService {
     Context app=c.getApplicationContext();
     intake.execute(()->{
       requested.set(false);
+      admit(app);
+    });
+  }
+  private static void admit(Context app){
       AiIndex idx=new AiIndex(com.hhst.dydownloader.db.AppDatabase.getDatabase(app));
       try{
-        if(LibraryLock.blocked(app)){
-          if(idx.value("SELECT 1 FROM df_inbox LIMIT 1")>0)Run240.mark(idx,"本机","发现","等待媒体库解锁",0);
-          return;
-        }
         Run240.discover(app,idx);
         if(!device.running)Run240.recoverLocal(idx);
         device.plan(app,idx,0,true);
+        if(LibraryLock.blocked(app))return;
         learning.plan(app,idx,0,false);
         // Serialize cloud crash recovery with the retiring HTTP worker. The
         // system may have stopped the job while its final response is in flight.
@@ -80,7 +130,6 @@ public final class AnalysisJob extends JobService {
         try{Title231.scan(app,settings,false);if(idx.value(Rule241.TODO)>0)learning.plan(app,idx,0,false);}
         catch(RuntimeException e){Run240.mark(idx,"标题","已跳过","标题整理失败 · "+e.getClass().getSimpleName(),0);}
       }
-    });
   }
   private static volatile java.lang.ref.WeakReference<Runnable> listener=new java.lang.ref.WeakReference<>(null);
   static void observe(Runnable value){listener=new java.lang.ref.WeakReference<>(value);}
@@ -92,7 +141,10 @@ public final class AnalysisJob extends JobService {
     intake.execute(()->learning.plan(app,new AiIndex(com.hhst.dydownloader.db.AppDatabase.getDatabase(app)),delay,true));
   }
   static String pressure(Context c,AiIndex idx){
-    if(LibraryLock.blocked(c))return "等待媒体库解锁";
+    return pressure(c,idx,false);
+  }
+  private static String pressure(Context c,AiIndex idx,boolean ordinary){
+    if(LibraryLock.blocked(c)&&!ordinary)return "等待媒体库解锁";
     if(idx.busy())return "下载优先";
     if(c.getSystemService(android.app.KeyguardManager.class).isDeviceLocked())return "等待设备解锁";
     if(c.getSystemService(PowerManager.class).getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE)return "等待降温";
@@ -135,7 +187,10 @@ public final class AnalysisJob extends JobService {
     ScheduledFuture<?> retry;
     Lane(int id,String name){this.id=id;this.name=name;}
     boolean needed(Context c,AiIndex db){
-      if(this==device)return db.value("SELECT 1"+Device231.NEXT)>0;
+      if(this==device){
+        if(!LibraryLock.blocked(c))return db.value("SELECT 1"+Device231.NEXT)>0;
+        return LibraryLock.newLocal(c)&&db.value("SELECT 1 FROM ai_state WHERE provider='本机' AND status='待分析' "+Device231.LOCKED+" LIMIT 1")!=0;
+      }
       if(db.value(Rule241.TODO)!=0)return true;
       var settings=prefs(c);
       if(settings.getBoolean("learn",false)){
@@ -144,7 +199,8 @@ public final class AnalysisJob extends JobService {
       return db.value("SELECT 1 FROM df_history WHERE state='运行' AND delta=0 LIMIT 1")>0;
     }
     boolean paused(Context c){return this==device&&prefs(c).getBoolean("devicePause",false);}
-    void finish(){
+    synchronized void finish(){
+      if(this==device&&publishing!=0)return;
       var p=ticket;
       if(p!=null){
         var owner=service;
@@ -152,8 +208,8 @@ public final class AnalysisJob extends JobService {
         owner.jobFinished(p,false);
       }
     }
-    void plan(Context c,AiIndex db,long delay,boolean reset){
-      if(running)return;
+    synchronized void plan(Context c,AiIndex db,long delay,boolean reset){
+      if(running||this==device&&publishing!=0)return;
       try{dispatch(c,db,delay,reset);}
       catch(IllegalStateException|SecurityException e){
         finish();
@@ -161,7 +217,22 @@ public final class AnalysisJob extends JobService {
       }
     }
     private void dispatch(Context c,AiIndex db,long delay,boolean reset){
-      if(paused(c)||!needed(c,db)||LibraryLock.blocked(c)){
+      boolean locked=LibraryLock.blocked(c);
+      // A device screen lock is transient. Keep a persisted OS retry even
+      // when a separate library grant exists and discovery could not run yet.
+      if(locked&&this==device&&!paused(c)&&LibraryLock.localConsent(c)
+          &&c.getSystemService(android.app.KeyguardManager.class).isDeviceLocked()
+          &&db.value("SELECT 1 FROM df_mode WHERE device=1 AND (EXISTS(SELECT 1 FROM df_inbox WHERE device=1 AND origin='新下载') OR EXISTS(SELECT 1 FROM ai_state WHERE provider='本机' AND status='待分析' "+Device231.LOCKED+"))")>0){
+        Run240.mark(db,name,"等待","等待设备解锁",0);
+        if(ticket!=null){
+          service.jobFinished(ticket,true);
+          ticket=null;service=null;
+        }
+        return;
+      }
+      if(paused(c)||locked&&this!=device||!needed(c,db)){
+        if(locked&&this==device&&db.value("SELECT 1 FROM df_inbox UNION ALL SELECT 1 FROM ai_state WHERE provider='本机' AND status='待分析' LIMIT 1")!=0)
+          Run240.mark(db,name,"等待",LibraryLock.localConsent(c)&&c.getSystemService(android.app.KeyguardManager.class).isDeviceLocked()?"等待设备解锁":"等待媒体库解锁",0);
         burst=0;yielded=false;
         var scheduler=c.getSystemService(JobScheduler.class);
         finish();
@@ -190,7 +261,7 @@ public final class AnalysisJob extends JobService {
         // A cold, user-initiated save can otherwise spend tens of seconds in
         // the CPU-only batch. Do not accelerate history, retries or lessons.
         // A deadline is not permission to bypass pressure() in process().
-        boolean fresh=this==device&&delay==0&&db.value("SELECT 1 FROM ai_state WHERE provider='本机' AND history=0 AND status='待分析' LIMIT 1")!=0;
+        boolean fresh=this==device&&delay<=1800&&db.value(Device231.FRESH)!=0;
         job.setOverrideDeadline(delay+(fresh?5000:TimeUnit.MINUTES.toMillis(15)));
         var info=job.build();
         if(scheduler.schedule(info)!=JobScheduler.RESULT_SUCCESS)
@@ -224,12 +295,16 @@ public final class AnalysisJob extends JobService {
           ||!expired(scheduler,pending))return;
       plan(c,db,0,true);
     }
+    String load(Context c,AiIndex db){
+      return pressure(c,db,this==device&&LibraryLock.newLocal(c));
+    }
     void process(Context c,AiIndex db){
       long delay=0;
       String reason="";
       try{
         AiFrames.Guard guard=()->{
-          if(!visible&&ticket==null||paused(c)||LibraryLock.blocked(c)||db.busy()
+          if(!visible)historyPriority(c,false);
+          if(!visible&&ticket==null||paused(c)||LibraryLock.blocked(c)&&(this!=device||!LibraryLock.newLocal(c))||db.busy()
               ||c.getSystemService(PowerManager.class).getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE)
             throw new Halt("已暂停");
         };
@@ -237,7 +312,7 @@ public final class AnalysisJob extends JobService {
         long limit=ticket==null?started+20000:Math.min(sliceEnd,started+20000);
         int steps=0;
         executing=true;
-        reason=pressure(c,db);
+        reason=load(c,db);
         if(reason.isEmpty() && !paused(c)){
           try(var model=new Device231(new AiLibrary(c))){
             var study=this==learning?new Training23(model.ai):null;
@@ -251,7 +326,7 @@ public final class AnalysisJob extends JobService {
                 try{if(!model.step(guard))break;}
                 finally{burst=model.consecutive;}
               }else{
-                if(!yielded&&device.running&&db.value("SELECT 1 FROM ai_state WHERE provider='本机' AND status='待分析' AND history=0 LIMIT 1")>0){
+                if(!yielded&&device.running&&db.value(Device231.FRESH)>0){
                   yielded=true;
                   break;
                 }
@@ -260,20 +335,22 @@ public final class AnalysisJob extends JobService {
               }
               failures=0;
               if(study!=null)changed();
-              reason=pressure(c,db);
+              reason=load(c,db);
               steps++;
               if((study==null?learning:device).running&&(steps>=4||SystemClock.elapsedRealtime()-started>=850))break;
             }while(reason.isEmpty()&&SystemClock.elapsedRealtime()<limit);
           }
         }
       }catch(Halt h){
-        reason=pressure(c,db);
+        reason=load(c,db);
         if(reason.isEmpty())reason=paused(c)?"用户已暂停":"任务已让行";
       }catch(IOException|RuntimeException e){
         reason="处理异常 · "+e.getClass().getSimpleName();
         android.util.Log.e("DFRun",name+" "+reason);
         delay=++failures>=2?-1:3500;
       }finally{
+        historyPriority(c,false);
+        if(!reason.isEmpty())settleUntil=SystemClock.elapsedRealtime()+2500;
         executing=false;
         if(delay==0&&!reason.isEmpty())delay=reason.equals("下载优先")?1800:reason.equals("任务已让行")?600:30000;
         long wait=delay;String why=reason;
@@ -394,6 +471,8 @@ public final class AnalysisJob extends JobService {
         Run240.discover(this,db);
         lane.plan(getApplicationContext(),db,0,true);
         if(lane==learning)device.plan(getApplicationContext(),db,0,false);
+        else if(!LibraryLock.blocked(this)&&db.value("SELECT 1 FROM ai_state WHERE provider<>'本机' AND status='待分析' LIMIT 1")!=0)
+          worker.execute(()->plan(getApplicationContext(),0,false));
       });
       return true;
     }

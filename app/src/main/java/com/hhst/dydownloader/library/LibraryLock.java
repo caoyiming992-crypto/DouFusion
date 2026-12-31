@@ -14,6 +14,13 @@ public final class LibraryLock {
   static boolean blocked(android.content.Context c){
     return !unlocked&&PreviewJob.prefs(c).getBoolean("libraryLock",false);
   }
+  static boolean localConsent(android.content.Context c){
+    return PreviewJob.prefs(c).getBoolean("lockedDevice",false);
+  }
+  static boolean newLocal(android.content.Context c){
+    // df_mode is authoritative. The pre-upgrade preference can disagree.
+    return localConsent(c)&& !c.getSystemService(KeyguardManager.class).isDeviceLocked();
+  }
   private static java.lang.ref.WeakReference<Activity> authenticating=new java.lang.ref.WeakReference<>(null);
   private static boolean protectedPage(Activity a){return !(a instanceof BridgeRecovery);}
   private static boolean enabled(Activity a){return PreviewJob.prefs(a).getBoolean("libraryLock",false);}

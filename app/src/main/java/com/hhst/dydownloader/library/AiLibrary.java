@@ -207,6 +207,7 @@ class AiLibrary {
     }
     if(!shared.edit().putString("choice."+provider,key).commit())return "无法保存方式";
     Run240.configure(this,local,cloud);
+    AnalysisJob.reconcile(context);
     return "已更新";
   }
   // Per invocation. The UI does not infer success or undo scope from a localized message.

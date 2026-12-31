@@ -50,27 +50,36 @@ final class Run240 {
   }
   // Only events committed after a policy was selected carry that policy. Drain in short transactions.
   static void discover(Context c,AiIndex db) {
-    if(LibraryLock.blocked(c))return;
-    while(db.value("SELECT 1 FROM df_inbox LIMIT 1")!=0){
+    boolean restricted=LibraryLock.blocked(c);
+    if(restricted&&!LibraryLock.newLocal(c))return;
+    // A locked session may consume the local half only. Keep the other
+    // half intact until authentication, without spinning on retained rows.
+    String filter=restricted?" WHERE i.device=1 AND i.origin='新下载'":"";
+    while(true){
       int n=db.db.runInTransaction(()->{
-        var rows=db.rows("SELECT i.*,w.id FROM df_inbox i LEFT JOIN library_works w ON w.id=i.work ORDER BY seq LIMIT 16");
+        var rows=db.rows("SELECT i.*,w.id FROM df_inbox i LEFT JOIN library_works w ON w.id=i.work"+filter+" ORDER BY seq LIMIT 16");
         for(var e:rows){
           long id=(long)e.get("work");
+          if(restricted!=LibraryLock.blocked(c)||restricted&&!LibraryLock.newLocal(c))return 0;
           if(e.get("id")!=null && db.value("SELECT 1 FROM library_works w WHERE w.id=? AND "+Device231.SAFE+
               " AND NOT EXISTS(SELECT 1 FROM ai_state WHERE work=w.id AND status='已忽略') AND NOT EXISTS(SELECT 1 FROM df_training WHERE work=w.id AND verify=1)",id)>0){
             boolean patch="补轨".equals(e.get("origin"));
-            if((long)e.get("device")==1)offer(db,id,LOCAL,Encoder231.MODEL,(String)e.get("origin"),patch);
+            if((long)e.get("device")==1&&db.value("SELECT device FROM df_mode")==1)offer(db,id,LOCAL,Encoder231.MODEL,(String)e.get("origin"),patch);
             String cloud=(String)e.get("cloud");
+            if(restricted&&!cloud.isEmpty()){
+              db.write("UPDATE df_inbox SET device=0 WHERE seq=?",e.get("seq"));
+              continue;
+            }
             if(!cloud.isEmpty() && db.value("SELECT 1 FROM ai_usage WHERE work=? UNION ALL SELECT 1 FROM ai_state WHERE work=? AND provider<>'本机' UNION ALL SELECT 1 FROM ai_hit WHERE work=? AND manual<>0",id,id,id)==0){
               var p=c.getSharedPreferences(FILE+"_"+cloud,0);
               if(enabled(p))offer(db,id,cloud,(String)e.get("target"),"新下载",false);
             }
-          }
+          }else mark(db,"发现","未纳入",e.get("id")==null?"来源未就绪，等待有效路径":"已忽略、留验或受限",0);
           db.write("DELETE FROM df_inbox WHERE seq=?",e.get("seq"));
         }
         return rows.size();
       });
-      if(n<16||LibraryLock.blocked(c))return;
+      if(n<16)return;
     }
   }
   static void offer(AiIndex db,long id,String provider,String model,String origin,boolean patch){

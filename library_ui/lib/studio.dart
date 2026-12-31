@@ -23,18 +23,45 @@ Widget _cta231(BuildContext c, String label, VoidCallback tap) => _primary(
 Future<void> _edit231(BuildContext c, Store store, List<int> ids, {String? accept,String? replace}) async {
   final edit=await _sheet<RowData>(c,store,(sheet)=>_Labels231(store,ids,accept:accept,replace:replace));
   if(edit==null || !c.mounted)return;
+  await _receipt250(c,store,edit);
+}
+
+// A missing preference means the user has never chosen. An explicit "off"
+// must survive upgrades and edits without presenting another permission prompt.
+Future<bool?> _learn250(BuildContext c,Store store,{RowData? state})async{
+  final p=state??_map(await Store.call('local23',{'learnOnly':true}));
+  if(!c.mounted)return null;
+  if(p['learn']==true)return true;
+  if(p['learnChosen']!=false)return false;
+  final yes=await modal<bool>(c,store:store,title:'从我的纠正中学习？',
+    message:'在本机使用你新增、补充和明确排除的标签，帮助识别相似作品。不上传画面。删除标签不会当成反例。以后可在「我的纠正」停用或撤销。',
+    actions:[dialogAction(c,'暂不开启',false),dialogAction(c,'允许学习',true)]);
+  if(yes==null||!c.mounted)return null;
+  final reply=await _ai('learn',{'value':yes});
+  if(!c.mounted)return null;
+  if(reply!='已更新'){
+    await _report(c,store,reply);
+    return null;
+  }
+  p['learnChosen']=true;p['learn']=yes;
+  store.changes.value={'learning'};
+  return yes;
+}
+
+Future<bool> _receipt250(BuildContext c,Store store,RowData edit)async{
   final batch=number(edit,'batch');
-  final undo=await modal<bool>(c,store:store,title:'已记录纠正',message:label(edit,'message'),
+  final undo=await modal<bool>(c,store:store,title:edit['saved']==true?'已记录纠正':'未保存',message:label(edit,'message'),
       actions:[
         if(batch!=0)dialogAction(c,'撤销这次',true),
         dialogAction(c,'好'),
       ]);
-  if(undo!=true || !c.mounted)return;
+  if(undo!=true || !c.mounted)return false;
   final msg=await _ai('undo231',{'key':'$batch'});
   if(c.mounted){
     store.changes.value={'learning','ai_hit'};
     await _report(c,store,msg);
   }
+  return msg.startsWith('已恢复');
 }
 
 class _Labels231 extends StatefulWidget {
@@ -70,7 +97,7 @@ class _LabelState231 extends State<_Labels231> {
   bool get browse => widget.ids.isEmpty;
   bool get practice => widget.next != null;
   String filter = '常用', query = '', message = '';
-  bool busy = false, negative = false, teach = false;
+  bool busy = false, negative = false, teach = false, more = false;
   String version = '';
   final operation = '${DateTime.now().microsecondsSinceEpoch}-${UniqueKey().hashCode}';
   final teachExisting = <String>{};
@@ -153,6 +180,14 @@ class _LabelState231 extends State<_Labels231> {
     widget.onEdit?.call();
     late final RowData result;
     try{
+      final info=await catalog;
+      if(!mounted)return;
+      if(!widget.verify&&edits.values.any((v)=>v!=0)&&info['learnChosen']==false){
+        final choice=await _learn250(context,store,state:info);
+        if(!mounted)return;
+        if(choice==null){setState(()=>busy=false);return;}
+        teach=choice;
+      }
       final reply=await Store.call('aiAction', {
         'action':'edit231','changes': edits, 'ids':widget.ids, 'teach':teach,
         'operation':operation, 'version':version,
@@ -359,14 +394,17 @@ class _LabelState231 extends State<_Labels231> {
                   '全部可选 · ${words.length}',
                   () => setState(() => filter = '全部'),
                 ),
-              if (!browse && !widget.verify && teach && base.isNotEmpty)
+              if(!browse&&!widget.verify)
+                _jump(more?'收起更多':teach?'更多 · 本机学习':learning?'更多 · 仅本条':'更多',
+                  ()=>setState(()=>more=!more)),
+              if (!browse && !widget.verify && more && teach && base.isNotEmpty)
                 _jump('把原有标注也用于学习', () => setState(() {
                   teachExisting.addAll(base.keys.where((k) => votes[k] == base[k]));
                   message = '将一并学习未修改的标注，独立验证和受限词仍隔离';
                 })),
-              if (!browse && !widget.verify)
+              if (!browse && !widget.verify && more)
                 LibraryRow(
-                  title: Text(teach ? '记住这次纠正' : '只修改本次作品'),
+                  title: Text(teach ? '记住这次纠正' : '仅本条 · 不参与学习'),
                   trailing: learning ? _toggle240(store,'记住这次纠正',teach,(v)=>setState(()=>teach=v)) : null,
                   subtitle: Text(
                     learning ? '示例只在本机使用，取消选择不记为负例' : '学习已关 · 轻点明确开启',
@@ -377,7 +415,7 @@ class _LabelState231 extends State<_Labels231> {
                             c,
                             store,
                             '开启本机学习？',
-                            '仅记录你主动选择用于学习的标注，不上传媒体。',
+                            '以后新增、补充和明确排除的标签会参与本机学习。可单次关闭，不上传媒体。',
                             '开启',
                           ) ||
                           !mounted)
@@ -388,7 +426,7 @@ class _LabelState231 extends State<_Labels231> {
                         setState(() => message = r);
                         return;
                       }
-                      data['learn'] = true;
+                      data['learn'] = true;data['learnChosen']=true;
                     }
                     setState(() => teach = !teach);
                   },
@@ -922,9 +960,11 @@ class _TasksState extends State<_Tasks231> with _VisibleRefresh<_Tasks231>{
     final running=number(info,'running'),waiting=number(info,'waiting');
     final first=batches.firstOrNull;
     final paused=data['pause']==true,cloud=data['cloudPause']==true;
-    final empty=running+waiting==0;
+    final admitting=number(info,'admitting');
+    final empty=running+waiting+admitting==0;
     return _banner(c,store,Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       _title240(c,empty?'当前没有排队任务':'正在处理 $running 件 · 等待 $waiting 件'),
+      if(admitting>0)_caption240(c,'已保存 $admitting 件，等待分配分析任务'),
       if(first!=null)_batchSummary(c,first),
       if(!empty&&rows.isNotEmpty&&tab=='进行中')entry(c,rows.first),
       if(empty)...[
@@ -971,6 +1011,7 @@ class _TasksState extends State<_Tasks231> with _VisibleRefresh<_Tasks231>{
         if(!history&&info.isNotEmpty)progress(c,info,batches),
         if(receipt.isNotEmpty&&!history)LibraryRow(title:Text(receipt,style:prism.AppTextStyle.footnote.of(c))),
         if(!history)...[
+          _repairRow250(c,store),
           const SizedBox(height:9),
           _strip231([
             for(final name in ['进行中','正在处理','等待','需处理','已结束'])
@@ -981,7 +1022,7 @@ class _TasksState extends State<_Tasks231> with _VisibleRefresh<_Tasks231>{
             _jump('历史分析',()=>pushLibraryPage<void>(c,_Plan231(store))),
             if(tab=='需处理')_jump('重试本机失败项',()=>change('retryLocal')),
             if(tab=='等待')_jump('恢复调度',()=>change('reconcile240')),
-            _jump('历史学习',()=>pushLibraryPage<void>(c,StudyPage241(store))),
+            _jump('学习并补标',()=>openStudy250(c,store)),
             _jump('试运行记录',()=>pushLibraryPage<void>(c,TrialPage241(store))),
             _jump('离线性能',()=>perf250(c,store)),
             _jump('导出诊断',()=>_exports240(c,store)),

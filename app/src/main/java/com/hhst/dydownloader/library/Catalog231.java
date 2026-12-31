@@ -52,10 +52,12 @@ final class Catalog231 {
     var aliases=new LinkedHashMap<String,String>();
     ai.vocab.path("别名").fields().forEachRemaining(e->{if(tags.containsKey(e.getValue().asText()))aliases.put(e.getKey(),e.getValue().asText());});
     var title=id==0?List.<Map<String,Object>>of():db.rows("SELECT text,authorNickname FROM library_works WHERE id=?",id);
-    return Map.of("version",stamp,"topics",topics,"words",new ArrayList<>(tags.values()),"aliases",aliases,
+    var result=new LinkedHashMap<String,Object>(Map.of("version",stamp,"topics",topics,"words",new ArrayList<>(tags.values()),"aliases",aliases,
       "work",title.isEmpty()?Map.of():title.get(0),
       "current",db.evidence(id).stream().filter(h->tags.containsKey(h.get("tag"))).toList(),"learn",ai.shared.getBoolean("learn",false),"lock",PreviewJob.prefs(ai.context).getBoolean("libraryLock",false),
-      "verified",verified,"held",db.value("SELECT count(*) FROM df_training WHERE verify=1"));
+      "verified",verified,"held",db.value("SELECT count(*) FROM df_training WHERE verify=1")));
+    result.put("learnChosen",ai.shared.contains("learn"));
+    return result;
   }
   boolean allowed(long id){
     return ReviewScope.allowed(ai,id);
@@ -198,6 +200,7 @@ final class Catalog231 {
       FROM roots
       """,Run240.PROCESS+"/%").get(0);
     totals.putAll(db.rows("SELECT * FROM df_mode").get(0));
+    totals.put("admitting",db.value("SELECT count(*) FROM df_inbox"));
     totals.put("eligible",db.value("SELECT count(*) FROM library_works w WHERE "+Order231.ELIGIBLE));
     totals.put("learn",db.value("SELECT count(DISTINCT work) FROM ai_feedback WHERE learn=1 AND vote<>0"));
     return totals;
@@ -261,7 +264,9 @@ final class Catalog231 {
     for(var r:rows){
       if((long)r.get("priority")==1){
         var key=r.get("provider")+"/"+r.get("target")+"/"+r.get("history");
-        r.put("reason",reasons.computeIfAbsent(key,x->waiting((String)r.get("provider"),(String)r.get("target"),(long)r.get("history"))));
+        if(Device231.LOCAL.equals(r.get("provider"))&&Set.of("新下载","补轨").contains(r.get("origin"))&&(long)totals.get("device")==0)
+          r.put("reason","本机自动分析已关闭，重新开启后继续");
+        else r.put("reason",reasons.computeIfAbsent(key,x->waiting((String)r.get("provider"),(String)r.get("target"),(long)r.get("history"))));
       }
       if((long)r.get("work")!=last){
         last=(long)r.get("work");lanes=new ArrayList<>();

@@ -155,7 +155,8 @@ final class Study241 {
       return "已暂停，保留进度";
     }
     if(!new AiReview(ai).learning())return "请先开启从标注学习";
-    if(!ai.shared.getBoolean("personal",true)&&!mode.equals("learn"))return "请先启用本机预测";
+    String scope=key.equals("resume")&&!rows.isEmpty()?(String)rows.get(0).get("mode"):mode;
+    if(!ai.shared.getBoolean("personal",true)&&!"learn".equals(scope))return "请先启用本机预测";
     if(key.equals("resume")){
       if(rows.isEmpty())return "没有待处理的整理";
       if((long)rows.get(0).get("phase")==0&&db.value("SELECT n FROM df_lesson_rev")!=(long)rows.get(0).get("revision")){
@@ -247,6 +248,7 @@ final class Study241 {
     var items=db.rows("SELECT * FROM df_roll WHERE teacher=1 AND enrolled=0 ORDER BY work LIMIT 24");
     if(items.isEmpty()){db.write("UPDATE df_study SET phase=3 WHERE state='运行' AND batch=?",batch);return;}
     var terms=ai.book().rules;
+    var disabled=ai.book().disabled;
     var plan=new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
     for(var item:items)plan.add(json.readTree((String)item.get("labels")));
     db.db.runInTransaction(()->{
@@ -264,7 +266,7 @@ final class Study241 {
             AND (EXISTS(SELECT 1 FROM df_training WHERE work=?1 AND verify=1) OR ?3>0)=?4
             """,id,frozen.path("edits").asLong(),frozen.path("answer").asLong(),held?1:0)==1;
         for(var vote:votes){
-          if(db.value("SELECT max(id) FROM ai_feedback WHERE work=? AND tag=?",id,vote.get("tag").asText())!=vote.get("id").asLong()){
+          if(disabled.contains(vote.get("tag").asText())||db.value("SELECT max(id) FROM ai_feedback WHERE work=? AND tag=?",id,vote.get("tag").asText())!=vote.get("id").asLong()){
             valid=false;break;
           }
         }

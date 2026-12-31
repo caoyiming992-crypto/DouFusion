@@ -1,11 +1,38 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:library_ui/main.dart';
+import 'package:library_ui/ui_localizations.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
   final bus=TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  testWidgets('DF250-073 one local action imports only authorized samples then fills unmarked works',(t)async{
+    final store=Store();
+    final actions=<Map>[];
+    bus.setMockMethodCallHandler(Store.channel,(call)async{
+      if(call.method=='study241')return {'version':9,'enabled':true,'personal':true,
+        'held':2,'legacy':4,'works':12,'votes':18,'blocked':{'独立验证':2},'status':{}};
+      if(call.method=='aiAction'){
+        actions.add(call.arguments);return '已安排本机整理';
+      }
+      return null;
+    });
+    addTearDown(()async{await t.pumpWidget(const SizedBox());store.dispose();bus.setMockMethodCallHandler(Store.channel,null);});
+    await t.pumpWidget(prism.PrismApp(
+      localizationsDelegates: const [LibraryUiDelegate()],
+      builder:(c,child)=>prism.ViewScope(size:MediaQuery.sizeOf(c),isMobile:true,child:child!),
+      home:StudyPage241(store,organize:true)));
+    await t.pumpAndSettle();
+    final start=find.text('开始学习并补标');
+    for(int n=0;n<8&&start.hitTestable().evaluate().isEmpty;n++){
+      await t.drag(find.byType(ListView).hitTestable().last,const Offset(0,-180));
+      await t.pumpAndSettle();
+    }
+    expect(start.hitTestable(),findsOneWidget);
+    await t.tap(start);await t.pumpAndSettle();
+    expect(actions.single,{'action':'study241','key':'begin','value':'unmarked','version':9,'legacy':false,'hold':false});
+  });
   for(final (width,height,brightness,scale) in [
     (360,760,Brightness.light,1.0),
     (393,850,Brightness.dark,1.32),

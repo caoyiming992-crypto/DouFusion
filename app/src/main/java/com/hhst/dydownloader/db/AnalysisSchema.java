@@ -110,6 +110,16 @@ final class AnalysisSchema {
         +"INSERT OR IGNORE INTO df_inbox(work,device,cloud,target,origin) SELECT NEW.id,device,cloud,target,'新下载' FROM df_mode WHERE (device=1 OR cloud<>'') AND (NEW.status='pending' OR NEW.createTime>=installed); END");
   }
 
+  // Also installed on open for existing schema-19 databases. Only a transition
+  // into the readable work view is admission, not editing metadata or moving a file.
+  static void ready(SupportSQLiteDatabase db){
+    db.execSQL("CREATE TRIGGER IF NOT EXISTS df_ready AFTER UPDATE OF downloadPath ON resources "
+        +"WHEN NEW.parentId=0 AND (trim(coalesce(OLD.downloadPath,''))='' OR OLD.downloadPath LIKE 'http://%' OR OLD.downloadPath LIKE 'https://%') "
+        +"AND trim(coalesce(NEW.downloadPath,''))<>'' AND NEW.downloadPath NOT LIKE 'http://%' AND NEW.downloadPath NOT LIKE 'https://%' "
+        +"AND NOT EXISTS(SELECT 1 FROM ai_state WHERE work=NEW.id) BEGIN "
+        +"INSERT OR IGNORE INTO df_inbox(work,device,cloud,target,origin) SELECT NEW.id,device,cloud,target,'新下载' FROM df_mode WHERE (device=1 OR cloud<>'') AND (NEW.status='pending' OR NEW.createTime>=installed); END");
+  }
+
   // v19 installs these on creation AND replaces the older triggers on upgrade.
   static void track(SupportSQLiteDatabase db){
     for (String op:new String[]{"INSERT","DELETE","UPDATE OF downloadPath,sizeBytes,sourceKey,parentId","UPDATE OF parentId"}){

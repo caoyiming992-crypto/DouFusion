@@ -30,6 +30,20 @@ public final class PreviewJob extends JobService {
   private static File dir(Context c){return new File(c.getNoBackupFilesDir(),"preview-inbox");}
   private static final Object gate=new Object();
   private static volatile JobParameters active;
+  private static final Set<java.util.function.Consumer<Set<String>>> observers=new CopyOnWriteArraySet<>();
+  static void observe(java.util.function.Consumer<Set<String>> changed,boolean enabled){
+    if(enabled)observers.add(changed);else observers.remove(changed);
+  }
+  private static void publish(List<Preview> frames){
+    if(frames.isEmpty()||observers.isEmpty())return;
+    var changes=new LinkedHashSet<String>();
+    changes.add("preview_frames");
+    for(var frame:frames){
+      changes.add("preview:"+frame.source.id);
+      if(frame.source.parentId>0)changes.add("preview:"+frame.source.parentId);
+    }
+    for(var observer:observers)observer.accept(changes);
+  }
   static void warn(Context c,String reason){prefs(c).edit().putString("previewWarning",reason).apply();}
   public static void saved(Context c,Map<String,File> files){
     Context app=c.getApplicationContext();
@@ -81,7 +95,23 @@ public final class PreviewJob extends JobService {
   private static void pauseForSpace(Context c){
     prefs(c).edit().putBoolean("previewPaused",true).putString("previewWarning","空间不足，释放空间后可继续补存").apply();
   }
-  static void resume(Context c){
+  // A deferred system job can still be pending long after a foreground download
+  // finishes. Recheck once on yielding, then rely on persisted OS backoff or a
+  // download-complete/UI lifecycle event. Never keep an idle service alive.
+  private static final Handler main=new Handler(Looper.getMainLooper());
+  private static Runnable wake;
+  private static void recheck(Context c){
+    synchronized(gate){
+      if(wake!=null)return;
+      wake=()->{
+        synchronized(gate){wake=null;}
+        if(keep(c)&&(incoming(c)||backfill(prefs(c))))resume(c,false);
+      };
+      main.postDelayed(wake,1800);
+    }
+  }
+  static void resume(Context c){resume(c,true);}
+  private static void resume(Context c,boolean first){
     Context app=c.getApplicationContext();
     worker.execute(()->{
       if(!keep(app))return;
@@ -92,7 +122,7 @@ public final class PreviewJob extends JobService {
       var p=prefs(app);
       if(active!=null||!AnalysisJob.foreground()||!backfill(p))return;
       try{
-        fill(app,null,p.getLong("previewEpoch",0));
+        if(fill(app,null,p.getLong("previewEpoch",0))&&first)recheck(app);
       }catch(android.database.sqlite.SQLiteFullException e){pauseForSpace(app);}
       catch(RuntimeException e){warn(app,"预览中断 · "+e.getClass().getSimpleName());}
       if(active==null&&!backfill(p)&&!incoming(app))
@@ -107,7 +137,7 @@ public final class PreviewJob extends JobService {
     var owner=active;
     // Android delivers another parcel of JobParameters on stop.
     if(owner!=null&&owner.getExtras().getLong("run")==params.getExtras().getLong("run"))active=null;
-    return keep(this);
+    return keep(this)&&(incoming(this)||backfill(prefs(this)));
   }
   @Override public boolean onStartJob(JobParameters params){
     active=params;
@@ -122,6 +152,7 @@ public final class PreviewJob extends JobService {
           if(active!=params)return;
           active=null;jobFinished(params,retry);
           if(!retry)resume(this);
+          if(keep(this)&&(incoming(this)||backfill(prefs(this))))recheck(getApplicationContext());
         });
       }
     });
@@ -182,7 +213,10 @@ public final class PreviewJob extends JobService {
         cursor=r.getLong(0);done=r.getLong(1);saved=r.getInt(2);skipped=r.getInt(3);
       }
     }
-    long total=done+library.previewCount(cursor);
+    idx.write("CREATE TABLE IF NOT EXISTS preview_problem(item INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,missing INTEGER NOT NULL,reason TEXT NOT NULL)");
+    idx.write("CREATE TABLE IF NOT EXISTS preview_checked(item INTEGER REFERENCES resources(id) ON DELETE CASCADE,atMs INTEGER,crc INTEGER,PRIMARY KEY(item,atMs))");
+    boolean retry=p.getBoolean("previewRetry",false);
+    long total=done+(retry?idx.value("SELECT count(*) FROM preview_problem WHERE item>?",cursor):library.previewCount(cursor));
     boolean force=p.getBoolean("forcePreview",false);
     long tick=SystemClock.elapsedRealtime(),until=tick+60000;
     String wait="";
@@ -192,7 +226,14 @@ public final class PreviewJob extends JobService {
       while(owns(c,job,epoch)&&backfill(p)){
         wait=AnalysisJob.pressure(c,idx);
         if(!wait.isEmpty())return true;
-        var rows=library.previewPage(cursor);
+        List<ResourceEntity> rows;
+        if(retry){
+          rows=new ArrayList<>();
+          for(var item:idx.rows("SELECT item FROM preview_problem WHERE item>? ORDER BY item LIMIT 64",cursor)){
+            var row=idx.db.resourceDao().getById((long)item.get("item"));
+            if(row!=null)rows.add(row);
+          }
+        }else rows=library.previewPage(cursor);
         if(rows.isEmpty()){complete=true;break;}
         for(var row:rows){
           if(job==null&&active!=null)return false;
@@ -205,10 +246,14 @@ public final class PreviewJob extends JobService {
               return owns(c,job,epoch)&&backfill(p);
             }
             if(result==Result.WRITTEN)saved++;
+            if(retry)batch.prune.add(()->idx.write("DELETE FROM preview_problem WHERE item=?",row.id));
           }catch(IOException|SecurityException|IllegalArgumentException e){
             skipped++;
             String reason=e instanceof SecurityException?"读取权限不足":e instanceof FileNotFoundException?
                 "原件或副本不可读":e instanceof LocalImage.UnsupportedFormat?"暂不支持此图片格式":"读取或解码失败";
+            boolean absent=e instanceof FileNotFoundException||e instanceof SecurityException;
+            batch.prune.add(()->idx.write("INSERT OR REPLACE INTO preview_problem SELECT id,?,? FROM resources WHERE id=? AND createTime=? AND downloadPath IS ?",
+                absent?1:0,reason,row.id,row.createTime,row.downloadPath));
             if(p.getLong("previewEpoch",0)==epoch)warn(c,reason+"。可在作品详情重新关联原件后补存。");
           }
           cursor=row.id;done++;
@@ -248,7 +293,8 @@ public final class PreviewJob extends JobService {
   // A packaged live photo and its retained components are one logical item.
   // Try the package for just the missing track, preserving previews of the other one.
   private static Result generate(Context c,AiIndex idx,JobParameters job,ResourceEntity row,File pin,long epoch,boolean force,FrameBatch batch)throws IOException{
-    if(row.downloadPath==null||StorageReferenceUtils.isRemoteReference(row.downloadPath))return Result.EXISTING;
+    // A missing URI can still have valid frames or a paired live-photo source.
+    // Only decide that the source is missing after checking both.
     if(pin!=null&&pin.isFile()){
       String sample=LibraryCopies.sample(pin);
       synchronized(gate){
@@ -262,7 +308,8 @@ public final class PreviewJob extends JobService {
       // Original tracks get their own turn in the page (or download inbox).
       var image=dao.getByParentIdAndSourceKey(row.parentId,row.platform,row.sourceKey.replace("#live:","#still-original:"));
       var clip=dao.getByParentIdAndSourceKey(row.parentId,row.platform,row.sourceKey.replace("#live:","#motion-original:"));
-      still=!local(image);video=!local(clip);
+      // Children with a missing URI also get their own turn, with package fallback.
+      still=image==null;video=clip==null;
     }
     try{
       return tracks(c,idx,job,row,pin,epoch,force,still,video,batch);
@@ -270,22 +317,59 @@ public final class PreviewJob extends JobService {
       if(!LibraryCopies.extra(row)||row.parentId==0)throw missing;
       var pair=dao.getByParentIdAndSourceKey(row.parentId,row.platform,
           row.sourceKey.replace("#still-original:","#live:").replace("#motion-original:","#live:"));
-      if(!local(pair))throw missing;
+      if(pair==null)throw missing;
       return tracks(c,idx,job,pair,null,epoch,force,still,video,batch);
     }
   }
-  private static boolean local(ResourceEntity row){
-    return row!=null&&row.downloadPath!=null&&!row.downloadPath.isBlank()&&!StorageReferenceUtils.isRemoteReference(row.downloadPath);
+  // Only probe previously unseen bytes. A stale timestamp or nonempty damaged
+  // image is not a cover. Do not re-decode the library on every repair.
+  private static Set<Long> verified(AiIndex idx,long item,FrameBatch batch){
+    Set<Long> valid=new HashSet<>();
+    try(var r=idx.db.query("""
+        SELECT p.atMs,p.image,c.crc FROM preview_frames p LEFT JOIN preview_checked c
+          ON p.item=c.item AND p.atMs=c.atMs WHERE p.item=? AND p.atMs>=-1 AND p.evidence=0
+        """,new Object[]{item})){
+      while(r.moveToNext()){
+        long at=r.getLong(0);byte[] data=r.getBlob(1);
+        var digest=new java.util.zip.CRC32();digest.update(data);
+        long crc=digest.getValue();
+        if(r.isNull(2)||r.getLong(2)!=crc){
+          var options=new BitmapFactory.Options();options.inSampleSize=8;
+          var decoded=BitmapFactory.decodeByteArray(data,0,data.length,options);
+          if(decoded==null)continue;
+          decoded.recycle();
+          batch.prune.add(()->idx.write("INSERT OR REPLACE INTO preview_checked SELECT item,atMs,? FROM preview_frames WHERE item=? AND atMs=?",crc,item,at));
+        }
+        valid.add(at);
+      }
+    }
+    return valid;
   }
   private static Result tracks(Context c,AiIndex idx,JobParameters job,ResourceEntity row,File pin,
                                long epoch,boolean force,boolean still,boolean video,FrameBatch batch)throws IOException{
     int limit=prefs(c).getInt("previewCount",4);
+    if(!still&&!video)return Result.EXISTING;
+    var valid=batch!=null&&!force?verified(idx,row.id,batch):null;
     if(!force){
-      if(still&&has(idx,row.id,-1))still=false;
-      if(video&&idx.value("SELECT count(*) FROM preview_frames WHERE item=? AND atMs>=0 AND evidence=0 AND length(image)>0",row.id)>=limit)video=false;
+      if(still&&(valid!=null?valid.contains(-1L):has(idx,row.id,-1)))still=false;
+      if(video&&(valid!=null?valid.stream().filter(ms->ms>=0).count():
+          idx.value("SELECT count(*) FROM preview_frames WHERE item=? AND atMs>=0 AND evidence=0 AND length(image)>0",row.id))>=limit)video=false;
     }
     if(!still&&!video)return Result.EXISTING;
     String path=pin!=null&&pin.isFile()?pin.getAbsolutePath():LibraryCopies.resolve(c,row);
+    if(path==null||path.isBlank()||StorageReferenceUtils.isRemoteReference(path))throw new FileNotFoundException();
+    try{
+      return decode(c,idx,job,row,path,epoch,force,still,video,batch,limit,valid);
+    }catch(InterruptedIOException|WriteFailure e){throw e;}
+    catch(IOException|IllegalArgumentException|SecurityException e){
+      // A damaged retained copy must not mask a readable gallery original.
+      String original=row.downloadPath;
+      if(original==null||original.isBlank()||original.equals(path)||StorageReferenceUtils.isRemoteReference(original))throw e;
+      return decode(c,idx,job,row,original,epoch,force,still,video,batch,limit,valid);
+    }
+  }
+  private static Result decode(Context c,AiIndex idx,JobParameters job,ResourceEntity row,String path,
+                               long epoch,boolean force,boolean still,boolean video,FrameBatch batch,int limit,Set<Long> valid)throws IOException{
     if(still)save(c,row,-1,0,LocalImage.decode(c,path,640),epoch,batch);
     if(!video)return Result.WRITTEN;
     try(var r=AiFrames.open(c,row,path)){
@@ -296,7 +380,7 @@ public final class PreviewJob extends JobService {
       for(int i=0;i<limit;i++){
         long at=length*(2*i+1)/(limit*2);
         times.add(at);
-        if(force||!has(idx,row.id,at))missing.add(at);
+        if(force||!(valid!=null?valid.contains(at):has(idx,row.id,at)))missing.add(at);
       }
       AiFrames.Guard guard=()->{
         if(!owns(c,job,epoch)||idx.busy()||hot(c)||batch!=null&&!backfill(prefs(c)))
@@ -343,8 +427,8 @@ public final class PreviewJob extends JobService {
   }
   private record Preview(ResourceEntity source,long ms,long duration,byte[] data,boolean evidence){
     void write(AiIndex idx){
-      idx.write("INSERT OR REPLACE INTO preview_frames(item,atMs,duration,evidence,image) SELECT id,?,?,?,? FROM resources WHERE id=? AND downloadPath=? AND createTime=?",
-          ms,duration,evidence?1:0,data,source.id,source.downloadPath,source.createTime);
+      idx.write("INSERT OR REPLACE INTO preview_frames(item,atMs,duration,evidence,image) SELECT id,?,?,?,? FROM resources WHERE id=? AND downloadPath IS ? AND createTime=? AND sizeBytes=? AND sourceKey IS ?",
+          ms,duration,evidence?1:0,data,source.id,source.downloadPath,source.createTime,source.sizeBytes,source.sourceKey);
     }
   }
   // Do not hold Room's writer during file I/O, decoding or compression.
@@ -360,7 +444,7 @@ public final class PreviewJob extends JobService {
     FrameBatch(Context c,AiIndex idx,long epoch,long run){this.c=c;this.idx=idx;this.epoch=epoch;this.run=run;}
     void add(Preview row){rows.add(row);bytes+=row.data.length;}
     void flush(long cursor,long done,int saved,int skipped){
-      if(rows.isEmpty())return;
+      if(rows.isEmpty()&&prune.isEmpty())return;
       synchronized(gate){
         var p=prefs(c);
         if(epoch==p.getLong("previewEpoch",0)&&keep(c)){
@@ -371,6 +455,7 @@ public final class PreviewJob extends JobService {
             idx.write("INSERT OR REPLACE INTO preview_checkpoint(id,run,lastId,done,added,skipped) VALUES(1,?,?,?,?,?)",run,cursor,done,saved,skipped);
           });
           failed=false;
+          publish(rows);
         }
       }
       rows.clear();prune.clear();bytes=0;
@@ -433,6 +518,7 @@ public final class PreviewJob extends JobService {
       if(!keep(c)||epoch!=prefs(c).getLong("previewEpoch",0))return;
       var preview=new Preview(row,at,duration,bytes,ai);
       idx.db.runInTransaction(()->preview.write(idx));
+      if(!ai&&at>=-1)publish(List.of(preview));
     }
   }
   static boolean has(AiIndex db,long item,long ms){
@@ -457,7 +543,7 @@ public final class PreviewJob extends JobService {
   static Map<String,Object> settings(Context c,boolean progress){
     var p=prefs(c);
     boolean filling=p.getBoolean("backfill",false);
-    Map<String,Object> data=progress&&filling?new HashMap<>():
+    Map<String,Object> data=progress?new HashMap<>():
         new AiIndex(AppDatabase.getDatabase(c)).rows("SELECT count(*) n,coalesce(sum(length(image)),0) bytes FROM preview_frames").get(0);
     data.put("mode",p.getBoolean("keepOriginals",false)?2:keep(c)?1:0);
     data.put("quality",p.getInt("previewQuality",78));
@@ -471,6 +557,23 @@ public final class PreviewJob extends JobService {
     data.put("wait",p.getString("previewWait",""));
     data.put("skipped",p.getInt("previewSkipped",0));
     data.put("cursor",p.getLong("previewCursor",0));
+    if(p.getInt("previewSkipped",0)>0){
+      var idx=new AiIndex(AppDatabase.getDatabase(c));
+      if(idx.value("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='preview_problem'")>0){
+        data.put("missing",idx.value("SELECT count(*) FROM preview_problem WHERE missing=1 AND item<=?",p.getLong("previewCursor",0)));
+        if(!progress)data.put("issues",idx.rows("""
+            SELECT w.id AS work,w.text AS title,p.reason,
+              CASE WHEN r.sourceKey LIKE '%#cover' THEN '平台封面'
+                   WHEN r.sourceKey LIKE '%#motion-original:%' THEN '实况动态轨'
+                   WHEN r.sourceKey LIKE '%#still-original:%' THEN '实况静态轨'
+                   WHEN r.sourceKey LIKE '%#live:%' THEN '实况'
+                   WHEN r.sourceKey LIKE '%#photo:%' THEN '图集第 '||substr(r.sourceKey,instr(r.sourceKey,'#photo:')+7)||' 项'
+                   WHEN r.type='VIDEO' THEN '视频' ELSE '照片' END AS kind
+            FROM preview_problem p JOIN resources r ON p.item=r.id
+            JOIN resources w ON w.id=CASE WHEN r.parentId=0 THEN r.id ELSE r.parentId END
+            ORDER BY r.id"""));
+      }
+    }
     data.put("warning",p.getString("previewWarning",""));
     data.put("lock",p.getBoolean("libraryLock",false));
     return data;
@@ -485,11 +588,17 @@ public final class PreviewJob extends JobService {
         name=p.getBoolean("backfill",false)?"pause":"history";
         value=0; // resume any suspended cursor only after explicit consent
       }
-      if(name.equals("history")||name.equals("regenerate")){
+      boolean start=name.equals("history")||name.equals("regenerate")||name.equals("retry");
+      if(start){
         if(p.getBoolean("backfill",false))return;
         if(!enable&&!keep(c))throw new IllegalStateException("请先开启永久预览");
       }
-      if(name.equals("history")||name.equals("regenerate")||name.equals("clear")){
+      if(start||name.equals("clear")){
+        var index=new AiIndex(AppDatabase.getDatabase(c));
+        boolean retry=name.equals("retry");
+        if(!retry&&index.value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='preview_problem'")!=0)
+          index.write("DELETE FROM preview_problem");
+        edit.putBoolean("previewRetry",retry);
         long run=System.nanoTime();
         edit.putLong("previewRun",run).putBoolean("previewFinished",false).putLong("previewCursor",0).putLong("previewDone",0).putLong("previewTotal",0)
             .putInt("previewSkipped",0).putInt("previewAdded",0).remove("previewWait")
@@ -504,7 +613,7 @@ public final class PreviewJob extends JobService {
         }
         case "quality" -> edit.putInt("previewQuality",Math.max(45,Math.min(value,94)));
         case "count" -> edit.putInt("previewCount",Math.max(1,Math.min(value,12)));
-        case "history","regenerate" -> edit.putBoolean("forcePreview",name.equals("regenerate"))
+        case "history","regenerate","retry" -> edit.putBoolean("forcePreview",name.equals("regenerate"))
             .putBoolean("previewPaused",false).putBoolean("backfill",true);
         case "pause" -> {
           edit.putBoolean("previewPaused",value==1).remove("previewWait");
@@ -521,7 +630,10 @@ public final class PreviewJob extends JobService {
       }
       if(name.equals("clear")){
         var idx=new AiIndex(AppDatabase.getDatabase(c));
-        idx.db.runInTransaction(()->{idx.write("DELETE FROM preview_frames");idx.write("DELETE FROM df_source_sample");});
+        idx.db.runInTransaction(()->{
+          idx.write("DELETE FROM preview_frames");idx.write("DELETE FROM df_source_sample");
+          if(idx.value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='preview_checked'")!=0)idx.write("DELETE FROM preview_checked");
+        });
       }
     }
     resume(c);

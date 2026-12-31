@@ -18,8 +18,11 @@ public abstract class LibraryDao {
   // Older videos can have a cover child without a separate video row.
   // Include the root in that case, without changing original-copy/deletion scope.
   private static final String PREVIEWS = """
-      FROM resources r WHERE r.id > :after AND r.downloadPath IS NOT NULL
-        AND trim(r.downloadPath) <> '' AND r.downloadPath NOT LIKE 'http://%' AND r.downloadPath NOT LIKE 'https://%'
+      FROM resources r WHERE r.id > :after AND (
+          (r.downloadPath IS NOT NULL AND trim(r.downloadPath) <> ''
+            AND r.downloadPath NOT LIKE 'http://%' AND r.downloadPath NOT LIKE 'https://%')
+          OR (r.parentId>0 AND EXISTS (SELECT 1 FROM library_works w WHERE w.id=r.parentId))
+          OR EXISTS (SELECT 1 FROM preview_frames f WHERE f.item=r.id AND f.atMs>=-1))
         AND (r.isLeaf = 1 OR NOT EXISTS (SELECT 1 FROM resources c WHERE c.parentId=r.id
           AND (coalesce(r.type,'') <> 'VIDEO' OR coalesce(c.sourceKey,'') NOT LIKE '%#cover')))
       """;

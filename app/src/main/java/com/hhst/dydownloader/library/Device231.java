@@ -8,10 +8,30 @@ import static com.hhst.dydownloader.library.Vision.json;
 final class Device231 implements AutoCloseable {
   static final String LOCAL="本机";
   static final String SAFE=ReviewScope.CLEAR+" AND NOT EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=w.id AND h.tag='限制展示' AND h.manual=1) AND NOT EXISTS(SELECT 1 FROM ai_trial t WHERE t.work=w.id AND t.split='保留')";
-  static final String NEXT=" FROM ai_state WHERE provider='本机' AND status IN ('待分析','提取中') ORDER BY history,work DESC LIMIT 1";
+  static final String ENABLED="""
+      AND (history<>0 OR (SELECT device FROM df_mode)=1 OR NOT EXISTS(
+        SELECT 1 FROM df_run r WHERE r.work=ai_state.work AND r.provider='本机'
+          AND r.generation=ai_state.generation AND r.origin IN ('新下载','补轨')))
+      """;
+  static final String NEXT=" FROM ai_state WHERE provider='本机' AND status IN ('待分析','提取中') "+ENABLED+" ORDER BY history,work DESC LIMIT 1";
+  static final String FRESH="SELECT 1 FROM ai_state WHERE provider='本机' AND history=0 AND status='待分析' "+ENABLED+" LIMIT 1";
   final AiLibrary ai;
   final AiIndex db;
   Encoder231 encoder;
+  static final String LOCKED="""
+      AND history=0 AND adult=0 AND EXISTS(SELECT 1 FROM df_mode WHERE device=1)
+      AND EXISTS(SELECT 1 FROM df_run r JOIN library_works w ON w.id=r.work
+          WHERE r.work=ai_state.work AND r.provider='本机' AND r.generation=ai_state.generation
+          AND r.origin='新下载' AND NOT EXISTS(SELECT 1 FROM df_scope x WHERE x.work=w.id)
+          AND NOT EXISTS(SELECT 1 FROM df_training t WHERE t.work=w.id)
+          AND NOT EXISTS(SELECT 1 FROM ai_feedback f WHERE f.work=w.id)
+          AND NOT EXISTS(SELECT 1 FROM ai_hit h WHERE h.work=w.id AND (h.manual<>0 OR h.tag IN (SELECT tag FROM df_limited)))
+          AND """+" "+SAFE+") ";
+  private boolean restricted,automatic;
+  private boolean permitted(long id,long gen){
+    if(!restricted)return !LibraryLock.blocked(ai.context)&&(!automatic||db.value("SELECT device FROM df_mode")==1);
+    return LibraryLock.newLocal(ai.context)&&db.value("SELECT 1 FROM ai_state WHERE work=? AND generation=? AND provider='本机' "+LOCKED,id,gen)>0;
+  }
   final Local23 model;
   Device231(AiLibrary ai){this.ai=ai;db=ai.index;model=new Local23(ai);}
   @Override public void close()throws IOException{if(encoder!=null)encoder.close();}
@@ -27,19 +47,24 @@ final class Device231 implements AutoCloseable {
   boolean step(AiFrames.Guard guard)throws IOException{
     if(ai.shared.getBoolean("devicePause",false))return false;
     beforeStep(guard);
+    restricted=LibraryLock.blocked(ai.context);
+    if(restricted&&!LibraryLock.newLocal(ai.context))return false;
     String order=consecutive>=4?"history DESC,work DESC":"history,work DESC";
-    var list=db.rows("SELECT work,generation,history FROM ai_state WHERE provider='本机' AND status='待分析' ORDER BY "+order+" LIMIT 1");
+    var list=db.rows("SELECT work,generation,history,EXISTS(SELECT 1 FROM df_run r WHERE r.work=ai_state.work AND r.generation=ai_state.generation AND r.provider='本机' AND r.origin IN ('新下载','补轨')) AS auto FROM ai_state WHERE provider='本机' AND status='待分析' "+(restricted?LOCKED:ENABLED)+" ORDER BY "+order+" LIMIT 1");
     if(list.isEmpty())return false;
     var row=list.get(0);
     long id=(long)row.get("work"),gen=(long)row.get("generation");
+    automatic=(long)row.get("auto")==1;
+    AnalysisJob.historyPriority(ai.context,!restricted&&(long)row.get("history")==1
+        &&db.value("SELECT 1 FROM df_order WHERE work=? AND generation=?",id,gen)>0);
     var claim=new Run240(db,id,gen,LOCAL);
-    if(!claim.claim(ai.precision()))return false;
+    if(!permitted(id,gen)||!claim.claim(ai.precision()))return false;
     lane=claim;
     consecutive=(long)row.get("history")==0?consecutive+1:0;
     try{
       process(id,gen,()->{
         guard.check();
-        if(ai.shared.getBoolean("devicePause",false)||!claim.owns())throw new AiLibrary.Halt("已暂停");
+        if(ai.shared.getBoolean("devicePause",false)||!claim.owns()||!permitted(id,gen))throw new AiLibrary.Halt("已暂停");
       });
     }catch(AiLibrary.Halt pause){
       if("新作优先".equals(pause.getMessage())){
@@ -121,7 +146,7 @@ final class Device231 implements AutoCloseable {
     return new Prepared(f,v,scene);
   }
   private void show(ObjectNode frame){
-    if(lane!=null&&first==null&&!AiRules.weak(frame.path("track").asText())&&!frame.path("matches").isEmpty()&&!frame.path("localRetry").asBoolean()){
+    if(!restricted&&lane!=null&&first==null&&!AiRules.weak(frame.path("track").asText())&&!frame.path("matches").isEmpty()&&!frame.path("localRetry").asBoolean()){
       first=new First(lane,frame.deepCopy());
       AnalysisJob.changed();
     }
@@ -195,7 +220,7 @@ final class Device231 implements AutoCloseable {
         byte[] stored=Encoder231.quantize(v);
         v=Encoder231.unpack(stored);
         if(commit)db.db.runInTransaction(()->{
-          if(lane!=null&&!lane.owns()||db.value("SELECT revision FROM df_media WHERE work=?",id)!=revision||db.value("SELECT 1 FROM resources w WHERE w.id=? AND "+ReviewScope.CLEAR,id)==0)return;
+          if(lane!=null&&(!lane.owns()||!permitted(id,lane.gen))||db.value("SELECT revision FROM df_media WHERE work=?",id)!=revision||db.value("SELECT 1 FROM resources w WHERE w.id=? AND "+ReviewScope.CLEAR,id)==0)return;
           db.write("INSERT OR REPLACE INTO df_local_resume VALUES(?,?,?,?,?,?)",id,row.id,anchor,GarmentVision.PIPELINE,record,stored);
           scene.writeFields(db,id,row.id,revision,anchor);
         });
@@ -214,7 +239,7 @@ final class Device231 implements AutoCloseable {
       show(f);
       // A durable, newly computed anchor is the yield boundary. Replayed anchors
       // must not starve long histories under a steady stream of foreground saves.
-      if(historical&&!f.path("reuse").asBoolean()&&db.value("SELECT 1 FROM ai_state WHERE provider='本机' AND history=0 AND status='待分析' LIMIT 1")!=0)
+      if(historical&&!f.path("reuse").asBoolean()&&db.value(FRESH)!=0)
         throw new AiLibrary.Halt("新作优先");
     },Set.of(),gaps);
     guard.check();
@@ -231,7 +256,7 @@ final class Device231 implements AutoCloseable {
       var fingerprint=UUID.nameUUIDFromBytes(json.writeValueAsBytes(data.path("palette"))).toString();
       String serialized=v.toString();
       written=db.db.runInTransaction(()->{
-        if(lane!=null&&!lane.owns()||db.value("SELECT revision FROM df_media WHERE work=?",id)!=revision||db.value("SELECT count(*) FROM library_works w WHERE w.id=? AND "+SAFE,id)==0)return 0L;
+        if(lane!=null&&(!lane.owns()||!permitted(id,lane.gen))||db.value("SELECT revision FROM df_media WHERE work=?",id)!=revision||db.value("SELECT count(*) FROM library_works w WHERE w.id=? AND "+SAFE,id)==0)return 0L;
         long stamp=System.currentTimeMillis();
         db.write("INSERT INTO df_profile SELECT id,?,?,coalesce(sourceKey,''),?,?,0 FROM library_works WHERE id=? ON CONFLICT(work) DO UPDATE SET features=excluded.features,fingerprint=excluded.fingerprint,source=excluded.source,stamp=excluded.stamp,partial=excluded.partial",serialized,fingerprint,stamp,partial?1:0,id);
         VisualIndex.store(db,id,stamp,v);
@@ -256,13 +281,13 @@ final class Device231 implements AutoCloseable {
     var v=inspection.data();
     guard.check();
     var book=ai.book();
-    var result=model.evaluate(id,v,false,weak);
+    var result=restricted?null:model.evaluate(id,v,false,weak);
     guard.check();
     db.db.runInTransaction(()->{
-      if(!lane.owns()||db.value("SELECT count(*) FROM ai_state s JOIN library_works w ON w.id=s.work JOIN df_profile p ON p.work=s.work WHERE w.id=? AND s.generation=? AND s.status='提取中' AND s.provider='本机' AND p.stamp=? AND "+SAFE,id,gen,inspection.stamp())==0)return;
+      if(!lane.owns()||!permitted(id,gen)||db.value("SELECT count(*) FROM ai_state s JOIN library_works w ON w.id=s.work JOIN df_profile p ON p.work=s.work WHERE w.id=? AND s.generation=? AND s.status='提取中' AND s.provider='本机' AND p.stamp=? AND "+SAFE,id,gen,inspection.stamp())==0)return;
       lane.point("写入","frames",v.path("vectors").size());
       var tags=facts(id,v,book,false,!weak);
-      model.persist(id,result,Encoder231.MODEL,0);
+      if(!restricted)model.persist(id,result,Encoder231.MODEL,0);
       lane.point("提交","ended",now());
       db.write("UPDATE ai_state SET status=?,version=?,summary=CASE WHEN version<>? AND length(summary)>0 THEN summary||char(10) ELSE '' END||? WHERE work=? AND generation=? AND provider='本机'",weak?"部分完成":"完成",Encoder231.MODEL,Encoder231.MODEL,
           v.path("origin").asText()+" · "+(tags.isEmpty()?"暂无可靠画面标签":String.join("、",tags)),id,gen);

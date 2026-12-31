@@ -253,6 +253,17 @@ class _RegionState241 extends State<RegionPage241>{
     if(tags.isEmpty){await select();if(!mounted||tags.isEmpty)return;}
     final v=box!;
     setState((){busy=true;issue=message='';});
+    try{
+      final consent=await _learn250(context,store);
+      if(!mounted)return;
+      if(consent!=true){
+        setState((){busy=false;if(consent==false)issue='本机学习已关闭。可在「我的纠正」开启，或在详情中只改本条。';});
+        return;
+      }
+    }on PlatformException catch(e){
+      if(mounted)setState((){busy=false;issue=e.message??'无法读取本机学习设置';});
+      return;
+    }
     final note=await _ai('box241',{
       'ids':[work],'key':'save','box':{...frame,'rect':[v.left,v.top,v.right,v.bottom],
         if(duration>0)'endUs':current+duration,if(edit.isNotEmpty)...{'edit':edit['id'],'editStamp':edit['stamp']}},
