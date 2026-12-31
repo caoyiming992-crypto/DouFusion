@@ -63,7 +63,9 @@ final class Run240 {
           if(restricted!=LibraryLock.blocked(c)||restricted&&!LibraryLock.newLocal(c))return 0;
           if(e.get("id")!=null && db.value("SELECT 1 FROM library_works w WHERE w.id=? AND "+Device231.SAFE+
               " AND NOT EXISTS(SELECT 1 FROM ai_state WHERE work=w.id AND status='已忽略') AND NOT EXISTS(SELECT 1 FROM df_training WHERE work=w.id AND verify=1)",id)>0){
-            boolean patch="补轨".equals(e.get("origin"));
+            // A held cloud half retains its original authorization. Its local half may
+            // have been reopened by a later track without changing the cloud target.
+            boolean patch="补轨".equals(e.get("origin"))||!((String)e.get("cloud")).isEmpty();
             if((long)e.get("device")==1&&db.value("SELECT device FROM df_mode")==1)offer(db,id,LOCAL,Encoder231.MODEL,(String)e.get("origin"),patch);
             String cloud=(String)e.get("cloud");
             if(restricted&&!cloud.isEmpty()){

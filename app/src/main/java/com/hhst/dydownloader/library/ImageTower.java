@@ -18,6 +18,7 @@ final class ImageTower implements AutoCloseable {
         new float[]{.48145466f,.4578275f,.40821073f},new float[]{.26862954f,.26130258f,.27577711f}),
     REGION("clothes",512,4384537,"logits",new long[]{1,18,128,128},
         new float[]{.485f,.456f,.406f},new float[]{.229f,.224f,.225f});
+    volatile String state="未加载";
     final String path,out;
     final int side,length;
     final long[] dims;
@@ -78,6 +79,7 @@ final class ImageTower implements AutoCloseable {
         throw e;
       }
     }catch(OrtException|LinkageError e){throw new IOException("本机模型加载失败 · "+model.name(),e);}
+    if(model.state.equals("未加载"))model.state="已加载";
     loadNs=SystemClock.elapsedRealtimeNanos()-ts;
   }
   // Use uncropped context, neutral padding for tall/wide outfits. Detector uses its own
@@ -125,9 +127,9 @@ final class ImageTower implements AutoCloseable {
       if(guard!=null&&com.hhst.dydownloader.manager.DownloadManager.transferring())guard.check();
       started=SystemClock.elapsedRealtimeNanos();
       try(var result=session.run(inputs,outputs)){
-        calls++;
+        calls++;model.state="已执行";
         out.rewind();
-      }catch(OrtException e){throw new IOException("本机模型推理失败 · "+model.name()+" · "+e.getCode(),e);}
+      }catch(OrtException e){model.state="推理失败";throw new IOException("本机模型推理失败 · "+model.name()+" · "+e.getCode(),e);}
       finally{ended=SystemClock.elapsedRealtimeNanos();}
     }
   }

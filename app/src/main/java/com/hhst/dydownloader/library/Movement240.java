@@ -436,6 +436,10 @@ final class Movement240 {
               mean(before,motion,"hands")>mean(before,motion,"ordinary")+.01;
           boolean hand=(upper||body&&(apart||Math.abs(diff(before,motion,"dx"))+Math.abs(diff(before,motion,"dy"))>=5))
               &&gesture>.083&&gesture>against+.009&&gesture>=dance-.012;
+          boolean articulated=ordered&&end-start>=650&&motion.path("shot").asInt(-1)>=0
+              &&f.path("continuity").asDouble()>=.86&&gesture>.083&&gesture>against+.006
+              &&gesture>=dance-.012&&Landmarks250.articulated(before,motion);
+          hand|=articulated;
           boolean rhythm=dance>.093&&dance>against+.012||
               dance>.09&&dance>against+.003&&mean(before,motion,"perform")>against+.006&&
               f.path("continuity").asDouble()<.956&&sustained(v);
@@ -487,6 +491,7 @@ final class Movement240 {
             if(three)result.put("midAnchor",middle.path("anchor").asText());
             if(series!=null)result.put("basis",series.why);
             if(feet)result.put("basis","前后画面中部与下方均有局部活动，动作方向多次改变");
+            if(articulated)result.put("model","SigLIP + Pose Lite").put("basis","同镜头连续活动，双腕相对肩部位置或手形发生变化，手势编排强于日常动作");
             if(group)result.put("basis","相邻画面中横向多处同步活动，动作多次转向，编排线索强于普通集体活动");
             String key=f.path("item").asText()+":"+v.path("shot").asText()+":"+label;
             choices.merge(key,result,(a,b)->a.path("cos").asDouble()>=b.path("cos").asDouble()?a:b);

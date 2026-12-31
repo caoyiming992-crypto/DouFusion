@@ -327,7 +327,7 @@ public final class PreviewJob extends JobService {
     Set<Long> valid=new HashSet<>();
     try(var r=idx.db.query("""
         SELECT p.atMs,p.image,c.crc FROM preview_frames p LEFT JOIN preview_checked c
-          ON p.item=c.item AND p.atMs=c.atMs WHERE p.item=? AND p.atMs>=-1 AND p.evidence=0
+          ON p.item=c.item AND p.atMs=c.atMs WHERE p.item=? AND (p.atMs=-1 OR (p.atMs>=0 AND p.evidence=0))
         """,new Object[]{item})){
       while(r.moveToNext()){
         long at=r.getLong(0);byte[] data=r.getBlob(1);

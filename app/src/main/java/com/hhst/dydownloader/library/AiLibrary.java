@@ -150,6 +150,22 @@ class AiLibrary {
     m.put("device",Encoder231.installed(context));
     m.put("outfit",ImageTower.Model.OUTFIT.installed(context));
     m.put("segment",ImageTower.Model.REGION.installed(context));
+    var models=new LinkedHashMap<String,String>();
+    for(var item:ImageTower.Model.values()){
+      var text=switch(item){
+        case GENERAL -> "SigLIP 2 · 通用画面";
+        case OUTFIT -> "Marqo FashionCLIP · 穿搭";
+        case REGION -> "SegFormer B0 · 衣物区域";
+      };
+      models.put(text,item.installed(context)?"已内置 · "+item.state:"文件不匹配");
+    }
+    for(var name:List.of("pose","hand")){
+      String title=name.equals("pose")?"Pose Lite · 身体关键点":"Hand · 按需手部复核";
+      try(var fd=context.getAssets().openFd("offline/"+name+".tflite")){
+        models.put(title,fd.getLength()==(name.equals("pose")?2818390:5478949)?"已内置 · "+Landmarks250.state.getOrDefault(name,"未加载"):"文件不匹配");
+      }catch(IOException missing){models.put(title,"未内置");}
+    }
+    m.put("modelStates",models);
     m.put("pipeline",GarmentVision.PIPELINE);
     m.put("deviceCount",index.value("SELECT count(*) FROM df_profile WHERE json_extract(features,'$.encoder')=?",Encoder231.MODEL));
     m.put("personal",shared.getBoolean("personal",true));m.put("learn",shared.getBoolean("learn",false));
@@ -186,6 +202,13 @@ class AiLibrary {
     row.put("model",model());
     row.put("mode",selected);
     row.put("active",device||cloud);
+    String reason=shared.getString("dispatchError","");
+    if(device&&shared.getBoolean("devicePause",false))reason="本机分析已暂停";
+    else if(device&&reason.isEmpty()&&index.value(Device231.FRESH)>0){
+      var lane=index.rows("SELECT reason FROM df_scheduler WHERE lane='本机' AND stage IN ('等待','被拒','让行')");
+      if(!lane.isEmpty())reason=lane.get(0).get("reason").toString();
+    }
+    row.put("delivery",device||cloud?reason:"");
     row.put("deviceAuto",device);
     row.put("auto",cloud);
     row.put("allowed",enabled());

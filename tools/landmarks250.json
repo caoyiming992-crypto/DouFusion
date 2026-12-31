@@ -1,0 +1,22 @@
+{
+ "pose.task": {
+  "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+  "sha": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "member": "pose_landmarks_detector.tflite",
+  "inner": "ad6cfd3c903eb31a4ee788b809e45ecf9fa69923b69b9f3f2d9ae616ff433e58"
+ },
+ "hand.task": {
+  "url": "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+  "sha": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1",
+  "member": "hand_landmarks_detector.tflite",
+  "inner": "6acda74af3fbf40e68265c20c7394b2bad81a16a481dcd79ad7a081887c3d6b9"
+ },
+ "litert.aar": {
+  "url": "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert/1.4.0/litert-1.4.0.aar",
+  "sha": "54b567572cb2d1295571c785198f87597809cbf22d6cb8acfeac23869041887d"
+ },
+ "litert-api.aar": {
+  "url": "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert-api/1.4.0/litert-api-1.4.0.aar",
+  "sha": "6308d3789d7905d36f7aa98111295dde3e57f094f16b76794d5c41f1e1919865"
+ }
+}

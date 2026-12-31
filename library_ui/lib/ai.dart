@@ -193,7 +193,7 @@ class _AiPageState extends State<AiPage> {
     if(mounted)await post('rawMode',{'value':choice});
   }
   Widget overview(BuildContext c, String unit) {
-    final models={'SigLIP 2 · 通用画面':data['device']==true,'Marqo FashionCLIP · 穿搭':data['outfit']==true,'SegFormer B0 · 衣物区域':data['segment']==true};
+    final models=_map(data['modelStates']);
     final amount = (_map(data['monthly'])['amount'] as num? ?? 0).toDouble();
     final limit = (data['month'] as num? ?? 0).toDouble();
     String money(double n) =>
@@ -227,11 +227,11 @@ class _AiPageState extends State<AiPage> {
       children: [
         _heading(c,'手机离线整理'),
         _panel(c,Column(children:[
-          item('本地视觉模型', models.values.every((v)=>v)?'三项已内置':'检查安装包',
+          item('本地视觉模型', models.isNotEmpty&&models.values.every((v)=>v.toString().startsWith('已内置'))?'${models.length} 项已内置':'检查安装包',
             tap:()=>_sheet<void>(c,store,(sheet)=>ListView(padding:const EdgeInsets.all(16),children:[
               _Top('本地视觉模型',actions:[_round(sheet,'关闭',const GlyphIcon(Glyphs.close),()=>Navigator.pop(sheet))]),
               for(final e in models.entries)
-                LibraryRow(title:Text(e.key),subtitle:Text(e.value?'已随安装包提供':'未找到匹配的模型文件')),
+                LibraryRow(title:Text(e.key),subtitle:Text('${e.value} · 本次运行')),
               Text('离线处理 · 已提取 ${number(data,"deviceCount")} 件特征。组件就绪仅说明资源已安装，实际依据请到作品查看。不会推断年龄和私密分级。'),
               const SizedBox(height:10),_caption240(c,label(data,'pipeline')),
             ]))),

@@ -90,4 +90,6 @@ if __name__=='__main__':
           'assets':{n:sha(dst/n) for n in ('marqo.onnx','clothes.onnx','outfit.bin','siglip2.onnx','concepts.bin','context.bin')}}
     (cache/'models240-manifest.json').write_text(json.dumps(meta,indent=2),encoding='utf8')
     stage(cache/'models240-manifest.json','models240-manifest.json')
+    import runpy
+    runpy.run_path(str(tools/'landmarks250.py'))
     print('Ready',len(ids),'contrast groups',meta['assets'])

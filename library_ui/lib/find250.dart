@@ -40,7 +40,7 @@ RowData parseQuery250(String text, RowData catalog, DateTime today) {
     '同作品',
     '跨图',
     '跨帧',
-    '同镜头',
+    '同镜头','同时段','同主体',
     '下载的',
     '以及',
     '并且',
@@ -114,9 +114,11 @@ RowData parseQuery250(String text, RowData catalog, DateTime today) {
       }
       either = true;
     } else if (t == '同画面' || t == '同一画面' || t == '同镜头') {
-      result['same'] = true;
+      _setScope250(result,'frame');
+    } else if(t=='同时段'||t=='同主体'){
+      _setScope250(result,t=='同时段'?'time':'subject');
     } else if (t == '同作品' || t == '跨图' || t == '跨帧') {
-      result['same'] = false;
+      _setScope250(result,'work');
     } else if (names.containsKey(t)) {
       lastWasRequired = !exclude && !either;
       (exclude
@@ -221,14 +223,7 @@ Future<void> query250(BuildContext c, Store store, String text) async {
                           ),
                       ],
                     ),
-                  _strip231([
-                    for (final flag in [false, true])
-                      prism.Chip(
-                        label: flag ? '同画面' : '同作品',
-                        selected: (rule['same'] == true) == flag,
-                        onPressed: () => update(() => rule['same'] = flag),
-                      ),
-                  ]),
+                  _scopePicker250(rule,(v)=>update(()=>_setScope250(rule,v))),
                   if (filtered)
                     _cta231(c, unknown.isEmpty ? '查看匹配作品' : '仅用已识别条件查找', () {
                       Navigator.pop(sheet);

@@ -68,19 +68,44 @@ public final class AnalysisJob extends JobService {
   // Fence the final Room commit with the same durable ticket that drains it.
   // The worker cannot retire that ticket while a publication is in flight.
   private static int publishing;
+  private static final String HANDOFF="analysisHandoff";
+  public static boolean owesDelivery(Context c){return prefs(c).getBoolean(HANDOFF,false);}
+  // A refused JobScheduler submission cannot be carried by the process that just
+  // finished downloading. Keep its persisted work item until the OS accepts a handoff.
+  private static void deferred(Context c,String reason){
+    if(owesDelivery(c))return;
+    prefs(c).edit().putBoolean(HANDOFF,true).putString("dispatchError",reason).commit();
+    com.hhst.dydownloader.fusion.DownloadJob.ensureDelivery(c);
+  }
+  private static boolean ensureTicket(Context c){
+    try{
+      var scheduler=c.getSystemService(JobScheduler.class);
+      if(device.ticket==null&&scheduler.getPendingJob(LOCAL_JOB)==null){
+        var job=new JobInfo.Builder(LOCAL_JOB,new ComponentName(c,AnalysisJob.class))
+            .setPersisted(true).setRequiresBatteryNotLow(true).setExtras(delivery()).setOverrideDeadline(5000).build();
+        if(scheduler.schedule(job)!=JobScheduler.RESULT_SUCCESS)return false;
+      }
+      if(owesDelivery(c))prefs(c).edit().remove(HANDOFF).remove("dispatchError").apply();
+      return true;
+    }catch(IllegalStateException|SecurityException refused){
+      android.util.Log.w("DFRun","delivery: "+refused.getClass().getSimpleName());
+      return false;
+    }
+  }
+  public static boolean deliverPending(Context c,int attempt){
+    if(!owesDelivery(c))return true;
+    synchronized(device){
+      if(ensureTicket(c))return true;
+      if(attempt<4)return false;
+      prefs(c).edit().remove(HANDOFF).putString("dispatchError","系统连续拒绝调度，待下次保存或手动恢复").commit();
+      return true;
+    }
+  }
   public static boolean reserve(Context c,com.hhst.dydownloader.db.AppDatabase database){
     try{
       if(new AiIndex(database).value("SELECT 1 FROM df_mode WHERE device=1 OR cloud<>''")==0)return false;
       synchronized(device){
-        var scheduler=c.getSystemService(JobScheduler.class);
-        if(device.ticket==null&&scheduler.getPendingJob(LOCAL_JOB)==null){
-          var job=new JobInfo.Builder(LOCAL_JOB,new ComponentName(c,AnalysisJob.class))
-              .setPersisted(true).setRequiresBatteryNotLow(true).setExtras(delivery()).setOverrideDeadline(5000).build();
-          if(scheduler.schedule(job)!=JobScheduler.RESULT_SUCCESS){
-            prefs(c).edit().putString("dispatchError","系统未接受保存交接，提交后重排").apply();
-            return false;
-          }
-        }
+        if(!ensureTicket(c))deferred(c,"系统未接受分析任务，等待下载任务交接");
         publishing++;
         return true;
       }
@@ -212,6 +237,7 @@ public final class AnalysisJob extends JobService {
       if(running||this==device&&publishing!=0)return;
       try{dispatch(c,db,delay,reset);}
       catch(IllegalStateException|SecurityException e){
+        if(this==device)deferred(c,"系统拒绝调度，等待交接");
         finish();
         Run240.mark(db,name,"被拒","系统拒绝调度 · "+e.getClass().getSimpleName()+"，请恢复调度",0);
       }
@@ -227,6 +253,8 @@ public final class AnalysisJob extends JobService {
         if(ticket!=null){
           service.jobFinished(ticket,true);
           ticket=null;service=null;
+        }else if(!ensureTicket(c)){
+          deferred(c,"等待设备解锁和系统调度");
         }
         return;
       }
@@ -264,9 +292,11 @@ public final class AnalysisJob extends JobService {
         boolean fresh=this==device&&delay<=1800&&db.value(Device231.FRESH)!=0;
         job.setOverrideDeadline(delay+(fresh?5000:TimeUnit.MINUTES.toMillis(15)));
         var info=job.build();
-        if(scheduler.schedule(info)!=JobScheduler.RESULT_SUCCESS)
+        if(scheduler.schedule(info)!=JobScheduler.RESULT_SUCCESS){
+          if(this==device)deferred(c,"系统拒绝调度，等待下载任务交接");
           Run240.mark(db,name,"被拒","系统拒绝调度，请恢复调度",0);
-        else if(delay==0){
+        }else if(delay==0){
+          if(this==device)prefs(c).edit().remove(HANDOFF).remove("dispatchError").apply();
           Run240.mark(db,name,"等待","等待系统分配执行时间",0);
           if(cold)intake.schedule(()->releaseLatency(c,db,scheduler,info),950,TimeUnit.MILLISECONDS);
         }

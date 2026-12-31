@@ -1,5 +1,6 @@
 package com.hhst.dydownloader.fusion;
 
+import com.hhst.dydownloader.library.AnalysisJob;
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
@@ -43,10 +44,16 @@ public final class DownloadJob extends JobService {
     }
   }
 
+  public static void ensureDelivery(Context c){
+    // A token may be retiring while the service publishes. A single additional
+    // durable token closes that race. The marker coalesces consecutive refusals.
+    if(!schedule(c))android.util.Log.w("DFPDownloadJob","Admission token refused");
+  }
+
   static void cancelIfIdle(Context context) {
     // The service and job drain on one worker. Serialize cancellation with new submissions.
     synchronized (DownloadQueue.class) {
-      if (!DownloadQueue.hasWaitingTasks()) context.getSystemService(JobScheduler.class).cancel(ID);
+      if (!DownloadQueue.hasWaitingTasks() && !AnalysisJob.owesDelivery(context)) context.getSystemService(JobScheduler.class).cancel(ID);
     }
   }
 
@@ -101,7 +108,7 @@ public final class DownloadJob extends JobService {
         while (!stop.get()) {
           JobWorkItem wake = params.dequeueWork();
           if (wake == null) return; // JobScheduler finishes after the final work item.
-          if (!drain(stop, startedAt)) {
+          if (!drain(stop, startedAt) || (!stop.get() && !AnalysisJob.deliverPending(this,wake.getDeliveryCount()))) {
             main.post(() -> { if (!stop.get()) jobFinished(params, true); });
             return;
           }

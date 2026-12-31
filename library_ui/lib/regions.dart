@@ -237,7 +237,7 @@ class _RegionState241 extends State<RegionPage241>{
     if(busy||loading)return;
     if(movie&&duration==0){setState(()=>issue='先选择片段长度');return;}
     if(!await _confirmCopy(context,store,movie?'另存视频到系统相册？':'另存画面到系统相册？',
-       movie?'从前一个关键帧开始复制，保留可用音轨。片段开头可能提前。':'按当前预览分辨率保存 PNG。相册副本不会受应用锁保护。','另存')||!mounted||busy)return;
+       movie?'无损复制，保留可用音轨。起点取前一个关键帧，片尾可能多出解码所需的参考帧。':'按当前预览分辨率保存 PNG。相册副本不会受应用锁保护。','另存')||!mounted||busy)return;
     ticket='clip-${DateTime.now().microsecondsSinceEpoch}';
     setState((){busy=true;issue=message='';});
     try{
